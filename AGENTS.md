@@ -97,5 +97,6 @@ plugins). `vggt_mu/` has no automated tests: say so when you change it rather th
 - `docs/README.md` – index of the docs below
 - `docs/repo_structure.md` – directory and file map
 - `docs/development.md` – environment, tests, style, known gaps
+- `docs/vggt_rk3588_progress.md` – RK3588 step-by-step log, dead ends, next steps
 - Benchmark results live on the wiki, not in the repo: [VGGT-μ vs DA3](https://github.com/MapMindAI/EasyDeepVO/wiki/Benchmark---VGGT-mu-vs-DA3), [VGGT-μ Localization](https://github.com/MapMindAI/EasyDeepVO/wiki/Benchmark---VGGT-mu-Localization), [VGGT-μ on the RK3588 NPU](https://github.com/MapMindAI/EasyDeepVO/wiki/Benchmark---VGGT-mu-RK3588).
   Charts go to the wiki's `images/`; don't commit them here.

@@ -20,6 +20,7 @@ EasyDeepVO/
 │
 ├── vggt_rk3588/               VGGT-μ on the RK3588 NPU (in progress)
 │   ├── README.md              Usage and progress log
+│   ├── build_rknn.sh          The split RKNN models with the Docker image (export, then convert)
 │   ├── export_static_onnx.py  CLI: VGGT-μ -> ONNX at one fixed (N, H, W), no control flow
 │   ├── convert_rknn.py        CLI (host, rknn-toolkit2): static ONNX -> fp16 RKNN
 │   ├── make_reference.py      CLI: one window of real frames + onnxruntime outputs -> npz
