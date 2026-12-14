@@ -29,6 +29,13 @@ Rewrites for NPU speed, all exact in fp32 (profiled with RKNN_LOG_LEVEL=4 on the
   into q's tables. q and k then reach the attention layout through free reshapes, as v does.
 - Frame block (qk-norm, RoPE): q and k as (frames * heads, head_dim, 1, tokens), the per-head LayerNorm over that
   channel axis and rotate_half as a 1x1 convolution. RKNN otherwise moves them through two more layouts.
+
+`--part cache` and `--part query` split the conditioned rest as vggt-mu's ReferenceCache does (`VGGTMu.query`), with
+--frames the number of map frames R. The cache model takes the map frames' trunk_input and returns, per loop step, the
+global block's keys and values (1, heads * R * (S + P), head_dim), per camera-head block its keys and values
+(1, heads * R * S, head_dim), the camera features (1, R, 2C) and pose_enc. The query model takes one frame's
+query_input and those tensors (pose_enc aside) and returns its edges to the map frames: rel_pose (1, R, 7) (translation,
+quaternion; the fov columns of rel_pose_enc are the map frames'), rel_l_params and rel_conf.
 """
 
 import argparse
@@ -51,6 +58,7 @@ from vggtmu import VGGTMu  # noqa: E402
 from vggtmu.conditioning import Conditioning  # noqa: E402
 from vggtmu.dinov3 import DINOv3  # noqa: E402
 from vggtmu.layers import RopeEmbedding  # noqa: E402
+from vggtmu.model import ReferenceCache  # noqa: E402
 
 logger = get_logger(__name__)
 
@@ -251,9 +259,10 @@ class EncoderNetwork(torch.nn.Module):
         return tokens.reshape(1, -1, tokens.shape[-1])
 
 
-def trunk_on_input(model: VGGTMu, x: torch.Tensor, steps: int) -> list[torch.Tensor]:
+def trunk_on_input(model: VGGTMu, x: torch.Tensor, steps: int, kv: list | None = None) -> list[torch.Tensor]:
     """VGGTMu.trunk from its first sum, x (N, P, C) = the special tokens, encoder tokens and cond_embed added
-    (trunk_input). The frame block's RoPE is baked in (trunk_attention)."""
+    (trunk_input). The frame block's RoPE is baked in (trunk_attention). As VGGTMu.trunk, the global block's keys and
+    values at each step are appended to kv if given."""
     N, P, C = x.shape
     ts = torch.linspace(0, 1, steps).tolist() + [1.0]
     count = model.cfg.num_feature_layers
@@ -262,7 +271,10 @@ def trunk_on_input(model: VGGTMu, x: torch.Tensor, steps: int) -> list[torch.Ten
     for i in range(steps):
         t = x.new_tensor([[ts[i], ts[i + 1]]])
         frame = model.frame_block(x, t)
-        x = model.global_block(frame.reshape(1, N * P, C), t).reshape(N, P, C)
+        tokens = frame.reshape(1, N * P, C)
+        if kv is not None:
+            kv.append(model.global_block.kv(tokens))
+        x = model.global_block(tokens, t).reshape(N, P, C)
         if i in keep:
             feats.append(torch.cat([frame, x], dim=-1).reshape(1, N, P, 2 * C))
     return feats
@@ -300,23 +312,123 @@ class ConditionedRestNetwork(RestNetwork):
         return self.network(self.images, *self.conditioning)
 
 
-def check_against_original(
-    path: Path, part: str, frames: np.ndarray, conditioning: Conditioning, feeds: dict[str, np.ndarray]
-) -> None:
-    """Fail unless the ONNX gives the unmodified model's outputs on these (1, N, 3, H, W) frames: every rewrite is exact
-    in fp32, so this catches a rewrite that no longer matches vggt-mu."""
+def query_input(model: VGGTMu, tokens: torch.Tensor, cond_embed: torch.Tensor | None = None) -> torch.Tensor:
+    """One frame's encoder tokens (P, C) -> the query model's input (1, S + P, C): the second camera and register
+    tokens, as VGGTMu.query, plus an optional cond_embed (C,) (VGGTMu.query adds none)."""
+    special = torch.cat([model.camera_token, model.register_token], dim=2)[0, 1]
+    x = torch.cat([special, tokens])
+    return (x if cond_embed is None else x + cond_embed)[None]
+
+
+def query_edges(model: VGGTMu, x: torch.Tensor, cache: ReferenceCache, rope=None) -> dict[str, torch.Tensor]:
+    """VGGTMu.query from query_input's x: the frame's edges to the cached frames. rope: None when baked in."""
+    steps = model.cfg.steps
+    ts = torch.linspace(0, 1, steps).tolist() + [1.0]
+    for i in range(steps):
+        t = x.new_tensor([[ts[i], ts[i + 1]]])
+        frame = model.frame_block(x, t, rope)
+        x = model.global_block.query(frame, t, cache.kv[i])
+    _, feat = model.camera_head.query(torch.cat([frame, x], dim=-1)[None], model.num_special, cache.head_kv)
+    return model.rel_head.query(feat, cache.feat, cache.pose_enc)
+
+
+@torch.no_grad()
+def reference_cache(
+    model: VGGTMu, images: torch.Tensor, tokens: torch.Tensor, cond_embed: torch.Tensor
+) -> ReferenceCache:
+    """The ReferenceCache of map frames (R, 3, H, W) with encoder tokens (R, P, C) and cond_embed (R, C), as
+    VGGTMu.forward fills it, in fp32."""
+    cache = ReferenceCache(tokens=tokens[None])
+    feats = model.trunk(images[None], cond_embed[None], model.cfg.steps, tokens[None], cache.kv)
+    cache.pose_enc, cache.feat = model.camera_head(feats[-1], model.num_special, cache.head_kv)
+    return cache
+
+
+@torch.no_grad()
+def reference_query(
+    model: VGGTMu,
+    image: torch.Tensor,
+    tokens: torch.Tensor,
+    cache: ReferenceCache,
+    cond_embed: torch.Tensor | None = None,
+) -> dict[str, torch.Tensor]:
+    """VGGTMu.query of one (3, H, W) frame with encoder tokens (P, C) in fp32, with an optional cond_embed (C,) added."""
+    rope = model.rope(image.shape[-2] // 16, image.shape[-1] // 16)
+    return query_edges(model, query_input(model, tokens, cond_embed), cache, rope)
+
+
+def flat_cache(cache: ReferenceCache) -> list[torch.Tensor]:
+    """A ReferenceCache as the cache model's outputs: keys and values (1, heads * tokens, head_dim), feat, pose_enc."""
+    keys_values = [tensor for pair in cache.kv + cache.head_kv for tensor in pair]
+    return [tensor.reshape(1, -1, tensor.shape[-1]) for tensor in keys_values] + [cache.feat, cache.pose_enc]
+
+
+def cache_names(model: VGGTMu) -> list[str]:
+    names = [f"global_{kind}{i}" for i in range(model.cfg.steps) for kind in ("k", "v")]
+    names += [f"head_{kind}{i}" for i in range(len(model.camera_head.trunk)) for kind in ("k", "v")]
+    return names + ["feat", "pose_enc"]
+
+
+class CacheNetwork(torch.nn.Module):
+    """The map frames' trunk_input (1, R * (S + P), C) -> flat_cache's tensors."""
+
+    def __init__(self, model: VGGTMu, frames: int) -> None:
+        super().__init__()
+        self.model = model
+        self.frames = frames
+
+    def forward(self, x):
+        model = self.model
+        cache = ReferenceCache()
+        feats = trunk_on_input(model, x.reshape(self.frames, -1, x.shape[-1]), model.cfg.steps, cache.kv)
+        cache.pose_enc, cache.feat = model.camera_head(feats[-1], model.num_special, cache.head_kv)
+        return tuple(flat_cache(cache))
+
+
+class QueryNetwork(torch.nn.Module):
+    """query_input (1, S + P, C) and flat_cache's tensors but pose_enc -> rel_pose, rel_l_params, rel_conf."""
+
+    def __init__(self, model: VGGTMu, frames: int) -> None:
+        super().__init__()
+        self.model = model
+        self.frames = frames
+
+    def forward(self, x, *cache_tensors):
+        model = self.model
+        steps = model.cfg.steps
+
+        def keys_values(index, heads):
+            return tuple(t.reshape(1, heads, -1, t.shape[-1]) for t in cache_tensors[2 * index : 2 * index + 2])
+
+        global_heads, head_heads = model.global_block.attn.num_heads, model.camera_head.trunk[0].attn.num_heads
+        cache = ReferenceCache(
+            kv=[keys_values(i, global_heads) for i in range(steps)],
+            head_kv=[keys_values(steps + i, head_heads) for i in range(len(model.camera_head.trunk))],
+            pose_enc=torch.zeros(1, self.frames, 9),  # only its fov columns are read, and they are dropped below
+            feat=cache_tensors[-1],
+        )
+        out = query_edges(model, x, cache)
+        return out["rel_pose_enc"][..., :7], out["rel_l_params"], out["rel_conf"]
+
+
+def original_outputs(part: str, frames: np.ndarray, conditioning: Conditioning) -> list[np.ndarray]:
+    """The unmodified model's outputs for a full, encoder or rest part on these (1, N, 3, H, W) frames."""
     original = VGGTMu.from_pretrained().float().eval()
     images = torch.from_numpy(frames)
     with torch.no_grad():
         if part == "encoder":
-            expected = [original.encode(images).flatten(1, 2)]
-        else:
-            inputs = conditioning_inputs(conditioning).values()
-            expected = VGGTMuNetwork(original)(images, *(torch.from_numpy(value) for value in inputs))
+            return [original.encode(images).flatten(1, 2).numpy()]
+        inputs = conditioning_inputs(conditioning).values()
+        return [t.numpy() for t in VGGTMuNetwork(original)(images, *(torch.from_numpy(value) for value in inputs))]
+
+
+def check_against_original(path: Path, feeds: dict[str, np.ndarray], expected: list[np.ndarray]) -> None:
+    """Fail unless the ONNX gives the unmodified model's outputs: every rewrite is exact in fp32, so this catches a
+    rewrite that no longer matches vggt-mu."""
     session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
     actual = session.run(None, feeds)
     # Floored at 1: log_scale is one value and can be near 0. fp32 noise is about 1e-4, a broken rewrite about 1.
-    error = max(float(np.abs(a - e.numpy()).max() / max(np.abs(e.numpy()).max(), 1)) for a, e in zip(actual, expected))
+    error = max(float(np.abs(a - e).max() / max(np.abs(e).max(), 1)) for a, e in zip(actual, expected))
     if error > 1e-2:
         raise RuntimeError(f"{path} differs from the original model by {error:.2e} (relative, floored at 1)")
     logger.info("Matches the original model (largest error %.1e, relative, floored at 1)", error)
@@ -333,10 +445,11 @@ def main():
     parser.add_argument("--block0-score-divisor", type=float, default=64.0)
     parser.add_argument(
         "--part",
-        choices=["full", "encoder", "rest", "conditioned-rest"],
+        choices=["full", "encoder", "rest", "conditioned-rest", "cache", "query"],
         default="full",
         help="encoder: the per-frame DINOv3 encoder; rest: the trunk and heads on its tokens; conditioned-rest: the "
-        "same on trunk_input's x, for known poses and focals (localization)",
+        "same on trunk_input's x, for known poses and focals (localization); cache and query: the conditioned rest "
+        "split as vggt-mu's ReferenceCache, --frames map frames (module docstring)",
     )
     parser.add_argument("--output", type=Path, help="Default: output/vggt_rk3588/vggtmu[_<part>]_n<N>_<H>x<W>.onnx")
     args = parser.parse_args()
@@ -360,25 +473,48 @@ def main():
         model.encode = stacked_encode(model, space_to_depth_patch_embed(encoder.patch_embed.proj))
     frames = np.random.rand(1, args.frames, 3, args.height, args.width).astype(np.float32)
     images = stack_frames(frames[0])
-    conditioning = Conditioning.empty(1, args.frames)
+    output_names = OUTPUT_NAMES
     if args.part == "full":
-        exported, input_name, output_names = UnconditionedNetwork(network, args.frames), "images", OUTPUT_NAMES
+        exported, input_names, inputs = UnconditionedNetwork(network, args.frames), ["images"], [images]
+        expected = original_outputs(args.part, frames, Conditioning.empty(1, args.frames))
     elif args.part == "encoder":
-        exported, input_name, output_names = EncoderNetwork(model, args.frames), "images", ["tokens"]
+        exported, input_names, inputs = EncoderNetwork(model, args.frames), ["images"], [images]
+        output_names = ["tokens"]
+        expected = original_outputs(args.part, frames, Conditioning.empty(1, args.frames))
     elif args.part == "rest":
-        exported = RestNetwork(network, args.frames, args.height, args.width)
-        input_name, output_names = "tokens", OUTPUT_NAMES
+        exported, input_names = RestNetwork(network, args.frames, args.height, args.width), ["tokens"]
         with torch.no_grad():
-            images = EncoderNetwork(model, args.frames)(torch.from_numpy(images)).numpy()
-    else:
-        exported = ConditionedRestNetwork(network, args.frames, args.height, args.width)
-        input_name, output_names = "x", OUTPUT_NAMES
+            inputs = [EncoderNetwork(model, args.frames)(torch.from_numpy(images)).numpy()]
+        expected = original_outputs(args.part, frames, Conditioning.empty(1, args.frames))
+    elif args.part == "conditioned-rest":
+        exported, input_names = ConditionedRestNetwork(network, args.frames, args.height, args.width), ["x"]
         conditioning = random_conditioning(args.frames, args.height, args.width)
         with torch.no_grad():
             tokens = EncoderNetwork(model, args.frames)(torch.from_numpy(images)).reshape(
                 1, args.frames, -1, model.cfg.dim
             )
-            images = trunk_input(model, tokens, model.conditioner(conditioning)).numpy()
+            inputs = [trunk_input(model, tokens, model.conditioner(conditioning)).numpy()]
+        expected = original_outputs(args.part, frames, conditioning)
+    else:  # cache or query: --frames map frames, then a query frame, checked against vggt-mu's ReferenceCache path
+        original = VGGTMu.from_pretrained().float().eval()
+        all_frames = torch.rand(args.frames + 1, 3, args.height, args.width)
+        with torch.no_grad():
+            tokens = original.encode(all_frames[None])[0]
+            cond_embed = original.conditioner(random_conditioning(args.frames + 1, args.height, args.width))[0]
+            cache = reference_cache(original, all_frames[:-1], tokens[:-1], cond_embed[:-1])
+            cache_tensors = [t.numpy() for t in flat_cache(cache)]
+            names = cache_names(original)
+            if args.part == "cache":
+                exported, input_names, output_names = CacheNetwork(model, args.frames), ["x"], names
+                inputs = [trunk_input(original, tokens[None, :-1], cond_embed[None, :-1]).numpy()]
+                expected = cache_tensors
+            else:
+                exported, input_names = QueryNetwork(model, args.frames), ["x", *names[:-1]]
+                output_names = ["rel_pose", "rel_l_params", "rel_conf"]
+                inputs = [query_input(original, tokens[-1], cond_embed[-1]).numpy(), *cache_tensors[:-1]]
+                out = reference_query(original, all_frames[-1], tokens[-1], cache, cond_embed[-1])
+                expected = [out["rel_pose_enc"][..., :7].numpy(), out["rel_l_params"].numpy(), out["rel_conf"].numpy()]
+    feeds = dict(zip(input_names, inputs))
     original_rope_forward = RopeEmbedding.forward
 
     def static_rope(self, H, W):
@@ -387,19 +523,19 @@ def main():
     with torch.no_grad(), mock.patch.object(RopeEmbedding, "forward", static_rope):
         torch.onnx.export(
             exported,
-            (torch.from_numpy(images),),
+            tuple(torch.from_numpy(value) for value in inputs),
             str(output),
-            input_names=[input_name],
+            input_names=input_names,
             output_names=output_names,
             opset_version=17,
             dynamo=False,
         )
-    onnx_model, ok = onnxsim.simplify(inline_static_ifs(onnx.load(str(output)), {input_name: images}))
+    onnx_model, ok = onnxsim.simplify(inline_static_ifs(onnx.load(str(output)), feeds))
     if not ok:
         raise RuntimeError("onnxsim check failed")
     onnx.save(onnx_model, str(output))
     logger.info("Wrote %s (%d nodes)", output, len(onnx_model.graph.node))
-    check_against_original(output, args.part, frames, conditioning, {input_name: images})
+    check_against_original(output, feeds, expected)
 
 
 if __name__ == "__main__":
