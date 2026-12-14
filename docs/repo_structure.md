@@ -8,6 +8,7 @@ EasyDeepVO/
 ├── pyproject.toml             black config (line length 120)
 ├── requirement.txt            pip dependencies (vggt-mu itself goes on PYTHONPATH)
 ├── docs/                      This documentation
+├── artifacts/Dockerfile       Host image: VGGT-μ env + rknn-toolkit2 env (CI: .github/workflows/docker.yml)
 │
 ├── vggt_mu/                   Metric VO with VGGT-μ in onnxruntime (needs the vggtmu package for its solver)
 │   ├── README.md

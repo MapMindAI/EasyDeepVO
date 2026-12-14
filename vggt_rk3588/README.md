@@ -39,6 +39,15 @@ python vggt_rk3588/convert_rknn.py output/vggt_rk3588/vggtmu_encoder_n1_144x256.
 python vggt_rk3588/convert_rknn.py output/vggt_rk3588/vggtmu_rest_n5_144x256.onnx
 ```
 
+With Docker (`artifacts/Dockerfile`, see `docs/development.md` for the `easydeepvo` alias): `python` exports,
+`/opt/rknn/bin/python` converts with rknn-toolkit2 2.5.0, the board runtime's version (the models in `models/` came from
+2.4.2a1):
+
+```bash
+easydeepvo python vggt_rk3588/export_static_onnx.py --part rest --frames 5
+easydeepvo /opt/rknn/bin/python vggt_rk3588/convert_rknn.py output/vggt_rk3588/vggtmu_rest_n5_144x256.onnx
+```
+
 On the board (librknnrt 2.5.0 in `/usr/lib`; 2.3.2 backed up in `~/EasyDeepVO/runtime/`), with the repo's
 `common/` and `vggt_rk3588/` copied to `~/EasyDeepVO` and rknn-toolkit-lite2 2.5.0 and ruamel.yaml installed in
 `~/EasyDeepVO/pylib` (`pip3 install --target`; the board has no venv):
