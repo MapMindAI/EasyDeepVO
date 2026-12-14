@@ -8,6 +8,18 @@ pip install onnxruntime-gpu      # optional, instead of onnxruntime
 git clone https://github.com/davnords/vggt-mu && export PYTHONPATH=$PWD/vggt-mu/src
 ```
 
+Or use the image built from `artifacts/Dockerfile` (CI pushes `ghcr.io/mapmindai/easydeepvo:latest` from master).
+`python` is the environment above, CPU only, with vggt-mu installed and onnx/onnxsim for the exports;
+`/opt/rknn/bin/python` has rknn-toolkit2 for `vggt_rk3588/convert_rknn.py`. Mount the repo; the weights cache to the
+second mount:
+
+```bash
+docker pull ghcr.io/mapmindai/easydeepvo:latest   # or: docker build -t ghcr.io/mapmindai/easydeepvo -f artifacts/Dockerfile .
+alias easydeepvo='docker run --rm -it -u $(id -u):$(id -g) -v $PWD:/work -v $HOME/.cache/torch:/cache/torch ghcr.io/mapmindai/easydeepvo'
+easydeepvo python vggt_mu/run_vggt_mu_onnx.py --image-dir data/<sequence>
+easydeepvo bash   # a shell for development
+```
+
 `vggt_mu/models/vggtmu.onnx` is stored with git-lfs: run `git lfs pull` if it is a pointer file.
 
 ## Test data

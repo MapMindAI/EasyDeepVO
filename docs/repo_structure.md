@@ -8,6 +8,7 @@ EasyDeepVO/
 ├── pyproject.toml             black config (line length 120)
 ├── requirement.txt            pip dependencies (vggt-mu itself goes on PYTHONPATH)
 ├── docs/                      This documentation
+├── artifacts/Dockerfile       Host image: VGGT-μ env + rknn-toolkit2 env (CI: .github/workflows/docker.yml)
 │
 ├── vggt_mu/                   Metric VO with VGGT-μ in onnxruntime (needs the vggtmu package for its solver)
 │   ├── README.md
@@ -19,10 +20,12 @@ EasyDeepVO/
 │
 ├── vggt_rk3588/               VGGT-μ on the RK3588 NPU (in progress)
 │   ├── README.md              Usage and progress log
+│   ├── build_rknn.sh          The split RKNN models with the Docker image (export, then convert)
 │   ├── export_static_onnx.py  CLI: VGGT-μ -> ONNX at one fixed (N, H, W), no control flow
 │   ├── convert_rknn.py        CLI (host, rknn-toolkit2): static ONNX -> fp16 RKNN
 │   ├── make_reference.py      CLI: one window of real frames + onnxruntime outputs -> npz
 │   ├── benchmark_npu.py       CLI (board, rknn-toolkit-lite2): NPU time and error vs the reference
+│   ├── benchmark_split_npu.py CLI (board): the split models' times (per frame, rest, pipelined) and error
 │   └── compare_poses.py       CLI: solved poses from the NPU outputs vs the reference
 │
 └── common/                    Shared helpers, imported as common.* (repo root on sys.path)

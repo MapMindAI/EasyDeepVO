@@ -1,59 +1,98 @@
 # vggt_rk3588
 
-VGGT-μ on the RK3588 NPU (Firefly ROC-RK3588S-PC, 3 NPU cores, librknnrt 2.5.0). Work in progress.
+VGGT-μ on the RK3588 NPU (Firefly ROC-RK3588S-PC, 3 NPU cores, librknnrt 2.5.0), in fp16. Results:
+[VGGT-μ on the RK3588 NPU](https://github.com/MapMindAI/EasyDeepVO/wiki/Benchmark---VGGT-mu-RK3588). Step-by-step log,
+dead ends and next steps: [docs/vggt_rk3588_progress.md](../docs/vggt_rk3588_progress.md).
 
-| File | Runs on | What it does |
-| --- | --- | --- |
-| `export_static_onnx.py` | host, vggt-mu env | VGGT-μ -> ONNX at one fixed (N, H, W), with no control flow |
-| `convert_rknn.py` | host, rknn-toolkit2 | Static ONNX -> fp16 RKNN for rk3588 |
-| `make_reference.py` | host, vggt-mu env | One window of real frames and the onnxruntime outputs of `vggt_mu/models/vggtmu.onnx`, as an npz |
-| `benchmark_npu.py` | board, rknn-toolkit-lite2 | NPU inference time, and the NPU outputs vs the reference |
-| `compare_poses.py` | host, vggt-mu env | Solved poses, focal lengths and scale from the NPU outputs vs the reference |
+## Models
 
-RKNN needs static shapes, so each (N, H, W) is its own model. The RKNN model takes only `images`, the N frames stacked
-along the height as (1, 3, N*H, W) in [0, 1], with no conditioning (VO); `export_static_onnx.py`'s docstring says why.
+RKNN needs static shapes, so each (N, H, W) is its own model. The fastest setup splits VGGT-μ in two: a per-frame
+encoder, whose tokens are computed once per frame and reused by every window that contains it, and the rest.
 
-```bash
-export PYTHONPATH=$PWD/vggt-mu/src
-python vggt_rk3588/export_static_onnx.py --frames 5 --width 256 --height 144  # -> output/vggt_rk3588/vggtmu_n5_144x256.onnx
-python vggt_rk3588/make_reference.py --frames 5 --width 256 --height 144     # -> output/vggt_rk3588/reference_n5_144x256.npz
-python vggt_rk3588/convert_rknn.py output/vggt_rk3588/vggtmu_n5_144x256.onnx   # -> ..._fp16.rknn (rknn-toolkit2 env, about 6 min)
-```
+| Model | Input | Output | Time (cores 0_1_2) |
+| --- | --- | --- | --- |
+| `vggtmu_encoder_n1_<H>x<W>_fp16.rknn` | one frame (1, 3, H, W) in [0, 1] | its tokens (1, P, 384), P = H·W / 256 | 68 ms at 144x256 |
+| `vggtmu_rest_n<N>_<H>x<W>_fp16.rknn` (VO) | the N frames' tokens, concatenated (1, N·P, 384) | the network outputs | 444 ms, N = 5 at 144x256 |
+| `vggtmu_conditioned_rest_n<N>_<H>x<W>_fp16.rknn` (localization) | `x` (1, N·(17 + P), 384): special tokens + tokens + pose embedding, summed on the host (`trunk_input` in `export_static_onnx.py`) | the network outputs | 1275 ms, N = 7 at 256x224 |
+| `vggtmu_n<N>_<H>x<W>_fp16.rknn` (one model) | the N frames stacked along the height (1, 3, N·H, W) in [0, 1] | the network outputs | 807 ms, N = 5 at 144x256 |
 
-On the board (librknnrt 2.5.0 in `/usr/lib`; 2.3.2 backed up in `~/EasyDeepVO/runtime/`), with the repo's
-`common/` and `vggt_rk3588/` copied to `~/EasyDeepVO` and rknn-toolkit-lite2 2.5.0 and ruamel.yaml installed in
-`~/EasyDeepVO/pylib` (`pip3 install --target`; the board has no venv):
+Known poses and focal lengths reach the network only through the conditioned rest's `x`; `export_static_onnx.py`'s
+docstring says why. Every export is checked against the unmodified model in onnxruntime and fails if it differs.
 
-```bash
-cd ~/EasyDeepVO && PYTHONPATH=pylib python3 vggt_rk3588/benchmark_npu.py \
-    output/vggt_rk3588/vggtmu_n5_144x256_fp16.rknn output/vggt_rk3588/reference_n5_144x256.npz --cores 0_1_2 \
-    --save-outputs output/vggt_rk3588/npu_outputs_n5_144x256.npz
-```
+## Quick start: VO with the split models
 
-Back on the host, after copying the npz back:
+**1. Build the models (host, Docker only).** The repo holds no RKNN models. `build_rknn.sh` exports and converts the
+encoder and the rest with the Docker image (`artifacts/Dockerfile`) into `output/vggt_rk3588/`, in about 10 minutes;
+the VGGT-μ weights download once to `~/.cache/torch`.
 
 ```bash
-python vggt_rk3588/compare_poses.py output/vggt_rk3588/reference_n5_144x256.npz output/vggt_rk3588/npu_outputs_n5_144x256.npz
+vggt_rk3588/build_rknn.sh                                                     # encoder n1 + rest n5, 144x256
+vggt_rk3588/build_rknn.sh --frames 7 --height 256 --width 224 --conditioned  # encoder n1 + conditioned rest n7, 256x224
 ```
 
-## Progress
+It runs `ghcr.io/mapmindai/easydeepvo:latest` (pushed from master; `--image` for another tag or a local build). The
+image converts with rknn-toolkit2 2.5.0, the board runtime's version; the wiki's timings came from 2.4.2a1.
 
-Model: N=5, 144x256, fp16, rknn-toolkit2 2.4.2a1. Times are the median of 10 runs of `rknnlite` inference (input
-conversion included).
+**2. Make a reference window (host).** Real frames and the onnxruntime outputs of `vggt_mu/models/vggtmu.onnx`, to
+check the NPU against (`--image-dir` for other frames):
 
-| Date | Step | Result |
-| --- | --- | --- |
-| 2026-12-10 | First conversion | Runs: 1112 ms per window (3 cores). Outputs wrong |
-| 2026-12-10 | Simulator per-layer analysis | DINOv3's residual stream reaches 8.5e4, past the fp16 maximum: inf, then NaN from encoder block 3. Fixed by scaling the encoder residual stream by 1/8 (exact in fp32). The simulator then matches onnxruntime (cosine 1.00000 on every output) |
-| 2026-12-10 | Board runtime 2.3.2 -> 2.5.0 (matching rknn-toolkit-lite2) | No change in accuracy; removes the version-mismatch warning |
-| 2026-12-10 | Inputs | Model takes only `images` as (N, 3, H, W), normalization folded into the patch embedding. `rknnlite` permutes a 4-D NCHW input in place, so repeated calls on one array cycled through three wrong inputs; `benchmark_npu.py` passes a copy per call |
-| 2026-12-10 | Board timing | 1115 ms (cores 0_1_2), 1169 ms (0_1), 1174 ms (0): extra cores barely help |
-| 2026-12-10 | Board accuracy | Still wrong: solved poses differ from onnxruntime's by 87 to 96% of the translation, focal 255 vs 188 px, scale 1.54 vs 1.67. Same with stacked batch-1 input, optimization levels 0 and 1, and 1- and 2-frame models. Probe outputs: patch embedding and block 0 norm1 exact, block 0 attention output wrong (cosine 0.12), though right in the simulator |
-| 2026-12-10 | Block 0 attention scores | Encoder block 0's attention scores reach 7e5 (every other layer stays under 8.2e3): past fp16 on the hardware, which the simulator computes more precisely. Fixed by computing block 0's scores divided by 64, subtracting the row maximum, then multiplying back (exact in fp32; in fp16 emulation the pose moves 0.1 mm) |
-| 2026-12-10 | Board accuracy, fixed | Outputs within 0.4 to 2.9% of each output's largest absolute value. Poses vs onnxruntime: 2 to 5 cm over 3.36 m of travel, at most 0.03 deg; focal within 1 px, scale 1.664 vs 1.670 |
-| 2026-12-10 | Board timing | 1190 ms (cores 0_1_2), 1237 ms (0_1), 1232 ms (0): extra cores barely help |
+```bash
+docker run --rm -u $(id -u):$(id -g) -v $PWD:/work ghcr.io/mapmindai/easydeepvo \
+    python vggt_rk3588/make_reference.py --frames 5 --height 144 --width 256  # -> output/vggt_rk3588/reference_n5_144x256.npz
+```
 
-Next:
-- Time breakdown (encoder, trunk, heads); 1.19 s for 5 frames is about 240 ms per frame.
-- Try lower resolution or fewer frames, and the C API (`rknn_server` for on-device profiling).
-- Conditioning (known poses, for localization) is fixed to none: with conditioning inputs the board gave wrong outputs.
+**3. Set up the board (once).** librknnrt 2.5.0 in `/usr/lib`, and rknn-toolkit-lite2 2.5.0 and ruamel.yaml in
+`~/EasyDeepVO/pylib` (the board has no venv):
+
+```bash
+pip3 install --target ~/EasyDeepVO/pylib rknn-toolkit-lite2==2.5.0 ruamel.yaml
+```
+
+**4. Run on the board.** Copy the code, the models and the reference, pin the clocks (until reboot; without it, times
+are 10–15% slower and vary), then time the models and save their outputs:
+
+```bash
+# host
+rsync -a common vggt_rk3588 firefly@<board>:EasyDeepVO/
+rsync -a output/vggt_rk3588/{vggtmu_encoder_n1_144x256_fp16.rknn,vggtmu_rest_n5_144x256_fp16.rknn,reference_n5_144x256.npz} \
+    firefly@<board>:EasyDeepVO/output/vggt_rk3588/
+# board
+sudo sh -c 'echo performance > /sys/class/devfreq/fdab0000.npu/governor
+  for p in /sys/devices/system/cpu/cpufreq/policy*; do echo performance > $p/scaling_governor; done'
+cd ~/EasyDeepVO && PYTHONPATH=pylib python3 vggt_rk3588/benchmark_split_npu.py \
+    output/vggt_rk3588/vggtmu_encoder_n1_144x256_fp16.rknn output/vggt_rk3588/vggtmu_rest_n5_144x256_fp16.rknn \
+    output/vggt_rk3588/reference_n5_144x256.npz --save-outputs output/vggt_rk3588/npu_outputs_split.npz
+```
+
+It times the encoder per frame (one after another, and one context per core), the rest, and the rest on core 0 while
+the encoder runs on cores 1 and 2.
+
+**5. Compare the poses (host).** Copy the outputs back, then solve poses, focal lengths and scale from both:
+
+```bash
+rsync firefly@<board>:EasyDeepVO/output/vggt_rk3588/npu_outputs_split.npz output/vggt_rk3588/
+docker run --rm -u $(id -u):$(id -g) -v $PWD:/work ghcr.io/mapmindai/easydeepvo \
+    python vggt_rk3588/compare_poses.py output/vggt_rk3588/reference_n5_144x256.npz output/vggt_rk3588/npu_outputs_split.npz
+```
+
+## Without Docker
+
+Export in the vggt-mu environment (`PYTHONPATH=$PWD/vggt-mu/src`); convert in an rknn-toolkit2 environment
+(Python 3.8–3.12, torch <= 2.4). The one-frame encoder needs two converter rules off, or the converter crashes. A
+conversion takes about 6 minutes.
+
+```bash
+python vggt_rk3588/export_static_onnx.py --part encoder --frames 1   # -> output/vggt_rk3588/vggtmu_encoder_n1_144x256.onnx
+python vggt_rk3588/export_static_onnx.py --part rest --frames 5      # -> output/vggt_rk3588/vggtmu_rest_n5_144x256.onnx
+python vggt_rk3588/convert_rknn.py output/vggt_rk3588/vggtmu_encoder_n1_144x256.onnx \
+    --disable-rules bypass_two_transpose swap_transpose_concat
+python vggt_rk3588/convert_rknn.py output/vggt_rk3588/vggtmu_rest_n5_144x256.onnx
+```
+
+The one-window model is `export_static_onnx.py --frames 5` (default `--part full`), converted without
+`--disable-rules`, and timed on the board with `benchmark_npu.py <model> <reference> --save-outputs <npz>`.
+
+## Profiling
+
+Per-op NPU times: `RKNN_LOG_LEVEL=4 PYTHONPATH=pylib python3 vggt_rk3588/benchmark_npu.py <model> <reference>
+--warmup 1 --runs 1` (profiling inflates the times).
