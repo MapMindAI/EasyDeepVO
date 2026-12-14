@@ -14,6 +14,8 @@ encoder, whose tokens are computed once per frame and reused by every window tha
 | `vggtmu_encoder_n1_<H>x<W>_fp16.rknn` | one frame (1, 3, H, W) in [0, 1] | its tokens (1, P, 384), P = H·W / 256 | 68 ms at 144x256 |
 | `vggtmu_rest_n<N>_<H>x<W>_fp16.rknn` (VO) | the N frames' tokens, concatenated (1, N·P, 384) | the network outputs | 444 ms, N = 5 at 144x256 |
 | `vggtmu_conditioned_rest_n<N>_<H>x<W>_fp16.rknn` (localization) | `x` (1, N·(17 + P), 384): special tokens + tokens + pose embedding, summed on the host (`trunk_input` in `export_static_onnx.py`) | the network outputs | 1275 ms, N = 7 at 256x224 |
+| `vggtmu_cache_n<R>_<H>x<W>_fp16.rknn` (localization, reusable map) | `x` of the R map frames, as the conditioned rest's | keys and values of every loop step and camera-head block, camera features | 614 ms, R = 4 at 256x224 |
+| `vggtmu_query_n<R>_<H>x<W>_fp16.rknn` (localization, reusable map) | one frame's `x` (1, 17 + P, 384) and the cache model's outputs | its edges to the R map frames | 298 ms, R = 4 at 256x224 |
 | `vggtmu_n<N>_<H>x<W>_fp16.rknn` (one model) | the N frames stacked along the height (1, 3, N·H, W) in [0, 1] | the network outputs | 807 ms, N = 5 at 144x256 |
 
 Known poses and focal lengths reach the network only through the conditioned rest's `x`; `export_static_onnx.py`'s
@@ -74,6 +76,26 @@ rsync firefly@<board>:EasyDeepVO/output/vggt_rk3588/npu_outputs_split.npz output
 docker run --rm -u $(id -u):$(id -g) -v $PWD:/work ghcr.io/mapmindai/easydeepvo \
     python vggt_rk3588/compare_poses.py output/vggt_rk3588/reference_n5_144x256.npz output/vggt_rk3588/npu_outputs_split.npz
 ```
+
+## Localization with a reusable map cache
+
+vggt-mu's `VGGTMu.query` runs the map frames once into a `ReferenceCache`; each query frame then attends to it, while
+the map frames never attend to the query. `--part cache` and `--part query` export that split, with `--frames` the
+number of map frames R (the module docstring has the tensors):
+
+```bash
+python vggt_rk3588/export_static_onnx.py --part cache --frames 4 --height 256 --width 224
+python vggt_rk3588/export_static_onnx.py --part query --frames 4 --height 256 --width 224
+python vggt_rk3588/convert_rknn.py output/vggt_rk3588/vggtmu_cache_n4_256x224.onnx  # and the query model
+# board, with the one-frame encoder at 256x224:
+PYTHONPATH=pylib python3 vggt_rk3588/benchmark_query_npu.py <encoder.rknn> <cache.rknn> <query.rknn> --map-frames 4 \
+    --rest <conditioned_rest_n5.rknn>
+```
+
+With the cache reused, a query costs the encoder plus the query model: 410–560 ms for R = 4–7, against 946–1711 ms for
+the full model. It is less accurate: recall at 0.25 m / 2° drops from 49.8% to 41.8% on the localization benchmark,
+with the query's focal length added to its input (`localization_query_accuracy.py`, PyTorch fp32, on the host). A
+cache rebuilt for every query costs more than the full model, so the split only pays off for a fixed set of map frames.
 
 ## Without Docker
 

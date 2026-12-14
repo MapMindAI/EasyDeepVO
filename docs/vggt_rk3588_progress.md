@@ -27,10 +27,14 @@ conversion included).
 | 2026-12-14 | Hybrid int8, only the 80 MLP matmuls int8 (`hybrid_quantization_step1/2`) | 776 vs 821 ms fp16 (-5%), but scale error median 29%: int8 is not worth it here |
 | 2026-12-14 | Split into the per-frame encoder and the rest (`--part`), governors `performance` | Encoder, one frame: 72 ms on cores 0_1_2, 92 ms on core 0; 5 frames batched 350 ms; 3 single-core contexts in parallel: 5 frames in 206 ms, 15 in 573 ms (38 ms per frame). Rest: 444 ms on cores 0_1_2, 500 ms on core 0, 631 ms on core 0 while encoders run on cores 1 and 2 (56 ms per frame there). Full model 788 ms in the same session. Accuracy over the 24 held-out windows: scale error median 1.13% (max 3.6%), translation error median 1.28% of travel (max 3.1%), same as the full model |
 | 2026-12-14 | Localization at 256x224, known poses and focal lengths (`--part conditioned-rest`, the input of the trunk summed on the host), N = 5–8 | Per query with the map tokens buffered: 946, 1140, 1440, 1711 ms. Over the benchmark's 4268 queries with 5–8 images, recall within 1 point of onnxruntime's |
+| 2026-12-14 | Localization with vggt-mu's ReferenceCache (`--part cache` / `query`, R = N − 1 map frames, 256x224) | With the cache reused, a query costs 410, 457, 509, 562 ms (R = 4–7) vs 946–1711 ms for the full model. A cache rebuilt per query costs more than the full model (1056–2222 ms): the cache model moves 35–62 MiB of keys and values. Passing the cache in fp16 saves 50–110 ms per query. Accuracy over the 4268 N = 5–8 queries (PyTorch fp32): recall at 0.25 m / 2° 49.8% → 36.1% (`query()` as upstream) or 41.8% with the query's focal length; the NPU matches PyTorch (120 queries, error difference median 1.3 cm) |
 
 Dead ends: computing block 0's row maximum with MaxPool on the NPU instead of ReduceMax on the CPU is slower.
 
 Next:
 - VO streaming in an application: buffer each frame's tokens so a window pays only the rest (444 ms) plus its new frames, or run the rest on core 0 and the encoder on cores 1 and 2 (631 ms per window). The rest is mostly global attention over 805 tokens (`exSDPAttention`, single core: 13 ms x 12 loop steps).
 - Try lower resolution or fewer frames, and the C API.
+- Localization with a reusable map cache: keep the cache on the NPU between queries with the C API's
+  `rknn_set_io_mem` instead of passing 35–62 MiB per call; recover the accuracy lost because the map frames don't
+  attend to the query.
 - Localization: global attention over N x 241 tokens dominates (677 of 1440 ms at N = 7); fewer or smaller map images cut it quadratically.
