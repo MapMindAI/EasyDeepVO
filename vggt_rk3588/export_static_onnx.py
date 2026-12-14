@@ -45,7 +45,7 @@ import torch
 repo_root = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(repo_root), str(repo_root / "vggt_mu")]
 from common.logging_utils import configure_logging, get_logger  # noqa: E402
-from export_onnx import OUTPUT_NAMES, VGGTMuNetwork  # noqa: E402
+from export_onnx import OUTPUT_NAMES, VGGTMuNetwork, random_conditioning  # noqa: E402
 from run_vggt_mu_onnx import conditioning_inputs  # noqa: E402
 from vggtmu import VGGTMu  # noqa: E402
 from vggtmu.conditioning import Conditioning  # noqa: E402
@@ -251,6 +251,32 @@ class EncoderNetwork(torch.nn.Module):
         return tokens.reshape(1, -1, tokens.shape[-1])
 
 
+def trunk_on_input(model: VGGTMu, x: torch.Tensor, steps: int) -> list[torch.Tensor]:
+    """VGGTMu.trunk from its first sum, x (N, P, C) = the special tokens, encoder tokens and cond_embed added
+    (trunk_input). The frame block's RoPE is baked in (trunk_attention)."""
+    N, P, C = x.shape
+    ts = torch.linspace(0, 1, steps).tolist() + [1.0]
+    count = model.cfg.num_feature_layers
+    keep = [round((j + 1) / count * (steps - 1)) for j in range(count)]
+    feats = []
+    for i in range(steps):
+        t = x.new_tensor([[ts[i], ts[i + 1]]])
+        frame = model.frame_block(x, t)
+        x = model.global_block(frame.reshape(1, N * P, C), t).reshape(N, P, C)
+        if i in keep:
+            feats.append(torch.cat([frame, x], dim=-1).reshape(1, N, P, 2 * C))
+    return feats
+
+
+def trunk_input(model: VGGTMu, tokens: torch.Tensor, cond_embed: torch.Tensor) -> torch.Tensor:
+    """Encoder tokens (1, N, P, C) and cond_embed (1, N, C) -> the conditioned rest's input (1, N * (S + P), C): the
+    first frame gets the first camera and register tokens, the others the second."""
+    N = tokens.shape[1]
+    special = torch.cat([model.camera_token, model.register_token], dim=2)
+    special = torch.cat([special[:, :1], special[:, 1:].expand(-1, N - 1, -1, -1)], dim=1)
+    return (torch.cat([special, tokens], dim=2) + cond_embed[:, :, None]).flatten(1, 2)
+
+
 class RestNetwork(UnconditionedNetwork):
     """Everything after the encoder: tokens (1, N * P, C) from EncoderNetwork -> the network outputs."""
 
@@ -263,7 +289,20 @@ class RestNetwork(UnconditionedNetwork):
         return self.network(self.images, *self.conditioning)
 
 
-def check_against_original(path: Path, part: str, frames: np.ndarray, feeds: dict[str, np.ndarray]) -> None:
+class ConditionedRestNetwork(RestNetwork):
+    """The conditioned rest: trunk_input's x (1, N * (S + P), C), summed on the host -> the network outputs."""
+
+    def forward(self, x):
+        model = self.network.model
+        model.trunk = lambda images, cond_embed, steps: trunk_on_input(
+            model, x.reshape(self.frames, -1, x.shape[-1]), steps
+        )
+        return self.network(self.images, *self.conditioning)
+
+
+def check_against_original(
+    path: Path, part: str, frames: np.ndarray, conditioning: Conditioning, feeds: dict[str, np.ndarray]
+) -> None:
     """Fail unless the ONNX gives the unmodified model's outputs on these (1, N, 3, H, W) frames: every rewrite is exact
     in fp32, so this catches a rewrite that no longer matches vggt-mu."""
     original = VGGTMu.from_pretrained().float().eval()
@@ -272,8 +311,8 @@ def check_against_original(path: Path, part: str, frames: np.ndarray, feeds: dic
         if part == "encoder":
             expected = [original.encode(images).flatten(1, 2)]
         else:
-            conditioning = conditioning_inputs(Conditioning.empty(1, frames.shape[1])).values()
-            expected = VGGTMuNetwork(original)(images, *(torch.from_numpy(value) for value in conditioning))
+            inputs = conditioning_inputs(conditioning).values()
+            expected = VGGTMuNetwork(original)(images, *(torch.from_numpy(value) for value in inputs))
     session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
     actual = session.run(None, feeds)
     # Floored at 1: log_scale is one value and can be near 0. fp32 noise is about 1e-4, a broken rewrite about 1.
@@ -294,9 +333,10 @@ def main():
     parser.add_argument("--block0-score-divisor", type=float, default=64.0)
     parser.add_argument(
         "--part",
-        choices=["full", "encoder", "rest"],
+        choices=["full", "encoder", "rest", "conditioned-rest"],
         default="full",
-        help="encoder: the per-frame DINOv3 encoder; rest: the trunk and heads on its tokens",
+        help="encoder: the per-frame DINOv3 encoder; rest: the trunk and heads on its tokens; conditioned-rest: the "
+        "same on trunk_input's x, for known poses and focals (localization)",
     )
     parser.add_argument("--output", type=Path, help="Default: output/vggt_rk3588/vggtmu[_<part>]_n<N>_<H>x<W>.onnx")
     args = parser.parse_args()
@@ -320,15 +360,25 @@ def main():
         model.encode = stacked_encode(model, space_to_depth_patch_embed(encoder.patch_embed.proj))
     frames = np.random.rand(1, args.frames, 3, args.height, args.width).astype(np.float32)
     images = stack_frames(frames[0])
+    conditioning = Conditioning.empty(1, args.frames)
     if args.part == "full":
         exported, input_name, output_names = UnconditionedNetwork(network, args.frames), "images", OUTPUT_NAMES
     elif args.part == "encoder":
         exported, input_name, output_names = EncoderNetwork(model, args.frames), "images", ["tokens"]
-    else:
+    elif args.part == "rest":
         exported = RestNetwork(network, args.frames, args.height, args.width)
         input_name, output_names = "tokens", OUTPUT_NAMES
         with torch.no_grad():
             images = EncoderNetwork(model, args.frames)(torch.from_numpy(images)).numpy()
+    else:
+        exported = ConditionedRestNetwork(network, args.frames, args.height, args.width)
+        input_name, output_names = "x", OUTPUT_NAMES
+        conditioning = random_conditioning(args.frames, args.height, args.width)
+        with torch.no_grad():
+            tokens = EncoderNetwork(model, args.frames)(torch.from_numpy(images)).reshape(
+                1, args.frames, -1, model.cfg.dim
+            )
+            images = trunk_input(model, tokens, model.conditioner(conditioning)).numpy()
     original_rope_forward = RopeEmbedding.forward
 
     def static_rope(self, H, W):
@@ -349,7 +399,7 @@ def main():
         raise RuntimeError("onnxsim check failed")
     onnx.save(onnx_model, str(output))
     logger.info("Wrote %s (%d nodes)", output, len(onnx_model.graph.node))
-    check_against_original(output, args.part, frames, {input_name: images})
+    check_against_original(output, args.part, frames, conditioning, {input_name: images})
 
 
 if __name__ == "__main__":

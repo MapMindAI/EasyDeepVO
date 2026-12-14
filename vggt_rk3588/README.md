@@ -11,11 +11,12 @@ VGGT-μ on the RK3588 NPU (Firefly ROC-RK3588S-PC, 3 NPU cores, librknnrt 2.5.0)
 | `benchmark_split_npu.py` | board, rknn-toolkit-lite2 | The same for the split models: encoder per frame (sequential, one context per core), rest, and both at once |
 | `compare_poses.py` | host, vggt-mu env | Solved poses, focal lengths and scale from the NPU outputs vs the reference |
 
-`models/` (git-lfs) holds the model split in two, for N = 5 at 144x256 (results on the wiki,
+The fastest setup splits the model in two, for N = 5 at 144x256 (results on the wiki,
 [VGGT-μ on the RK3588 NPU](https://github.com/MapMindAI/EasyDeepVO/wiki/Benchmark---VGGT-mu-RK3588)):
 - `vggtmu_encoder_n1_144x256_fp16.rknn`: one frame (1, 3, 144, 256) in [0, 1] -> its tokens (1, 144, 384); 68 ms.
 - `vggtmu_rest_n5_144x256_fp16.rknn`: the 5 frames' tokens concatenated, (1, 720, 384) -> the network outputs; 444 ms.
 
+The repo holds no RKNN models; build them with the commands below (the Docker image has both environments).
 Each frame's tokens can be computed once as it arrives and reused by every window that contains it.
 
 RKNN needs static shapes, so each (N, H, W) is its own model. The RKNN model takes only `images`, the N frames stacked
@@ -28,7 +29,7 @@ python vggt_rk3588/make_reference.py --frames 5 --width 256 --height 144     # -
 python vggt_rk3588/convert_rknn.py output/vggt_rk3588/vggtmu_n5_144x256.onnx   # -> ..._fp16.rknn (rknn-toolkit2 env, about 6 min)
 ```
 
-The split models in `models/`, from the same script (each export is checked against the unmodified model in
+The split models, from the same script (each export is checked against the unmodified model in
 onnxruntime; the one-frame encoder needs two converter rules off, or the converter crashes):
 
 ```bash
@@ -39,8 +40,11 @@ python vggt_rk3588/convert_rknn.py output/vggt_rk3588/vggtmu_encoder_n1_144x256.
 python vggt_rk3588/convert_rknn.py output/vggt_rk3588/vggtmu_rest_n5_144x256.onnx
 ```
 
+For localization (known poses and focal lengths, the query last), `--part conditioned-rest --frames N` exports the rest
+on one input `x`: the special tokens, the encoder tokens and the pose embedding added on the host (`trunk_input`).
+
 With Docker (`artifacts/Dockerfile`, see `docs/development.md` for the `easydeepvo` alias): `python` exports,
-`/opt/rknn/bin/python` converts with rknn-toolkit2 2.5.0, the board runtime's version (the models in `models/` came from
+`/opt/rknn/bin/python` converts with rknn-toolkit2 2.5.0, the board runtime's version (the wiki's timings came from
 2.4.2a1):
 
 ```bash
@@ -56,8 +60,8 @@ On the board (librknnrt 2.5.0 in `/usr/lib`; 2.3.2 backed up in `~/EasyDeepVO/ru
 cd ~/EasyDeepVO && PYTHONPATH=pylib python3 vggt_rk3588/benchmark_npu.py \
     output/vggt_rk3588/vggtmu_n5_144x256_fp16.rknn output/vggt_rk3588/reference_n5_144x256.npz --cores 0_1_2 \
     --save-outputs output/vggt_rk3588/npu_outputs_n5_144x256.npz
-PYTHONPATH=pylib python3 vggt_rk3588/benchmark_split_npu.py vggt_rk3588/models/vggtmu_encoder_n1_144x256_fp16.rknn \
-    vggt_rk3588/models/vggtmu_rest_n5_144x256_fp16.rknn output/vggt_rk3588/reference_n5_144x256.npz \
+PYTHONPATH=pylib python3 vggt_rk3588/benchmark_split_npu.py output/vggt_rk3588/vggtmu_encoder_n1_144x256_fp16.rknn \
+    output/vggt_rk3588/vggtmu_rest_n5_144x256_fp16.rknn output/vggt_rk3588/reference_n5_144x256.npz \
     --save-outputs output/vggt_rk3588/npu_outputs_split.npz
 ```
 
