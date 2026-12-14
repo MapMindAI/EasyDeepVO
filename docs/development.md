@@ -8,7 +8,7 @@ pip install onnxruntime-gpu      # optional, instead of onnxruntime
 git clone https://github.com/davnords/vggt-mu && export PYTHONPATH=$PWD/vggt-mu/src
 ```
 
-`vggt_mu/models/vggtmu.onnx` is stored with git-lfs: run `git lfs pull` if it is a pointer file.
+`vggt_mu/models/vggtmu.onnx` and `vggt_rk3588/models/*.rknn` are stored with git-lfs: run `git lfs pull` if it is a pointer file.
 
 ## Test data
 

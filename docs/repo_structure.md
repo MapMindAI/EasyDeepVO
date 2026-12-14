@@ -23,7 +23,9 @@ EasyDeepVO/
 │   ├── convert_rknn.py        CLI (host, rknn-toolkit2): static ONNX -> fp16 RKNN
 │   ├── make_reference.py      CLI: one window of real frames + onnxruntime outputs -> npz
 │   ├── benchmark_npu.py       CLI (board, rknn-toolkit-lite2): NPU time and error vs the reference
-│   └── compare_poses.py       CLI: solved poses from the NPU outputs vs the reference
+│   ├── benchmark_split_npu.py CLI (board): the split models' times (per frame, rest, pipelined) and error
+│   ├── compare_poses.py       CLI: solved poses from the NPU outputs vs the reference
+│   └── models/                The converted models at 144x256 (git-lfs): one-frame encoder, 5-frame rest
 │
 └── common/                    Shared helpers, imported as common.* (repo root on sys.path)
     ├── geometry.py            Rotation projection, similarity alignment to the map, map-frame covariances

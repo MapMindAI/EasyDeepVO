@@ -19,6 +19,16 @@ The images are one (1, 3, N * H, W) input, the frames stacked top to bottom: rkn
 first (batch) dimension is above 1 (airockchip/rknn-toolkit2#584; here (N, 3, H, W) was permuted in place on every
 call). The mean and std normalization is folded into the patch embedding (a 16x16 stride-16 convolution without
 padding, so exactly).
+
+Rewrites for NPU speed, all exact in fp32 (profiled with RKNN_LOG_LEVEL=4 on the board):
+- The patch embedding runs on the stacked frames (patches never cross a frame boundary) as two 4x4 stride-4
+  convolutions, a space-to-depth one with one-hot weights and the projection: RKNN runs a 16x16 stride-16 convolution
+  at 9% MAC usage, and unstacking the frames before it was a CPU transpose.
+- Encoder RoPE in the channel layout: the qkv projection also outputs rotate_half(q) and rotate_half(k), the cos and
+  sin tables are tiled over the heads with cos 1 and sin 0 on the prefix tokens, and the attention scale is folded
+  into q's tables. q and k then reach the attention layout through free reshapes, as v does.
+- Frame block (qk-norm, RoPE): q and k as (frames * heads, head_dim, 1, tokens), the per-head LayerNorm over that
+  channel axis and rotate_half as a 1x1 convolution. RKNN otherwise moves them through two more layouts.
 """
 
 import argparse
@@ -71,24 +81,6 @@ def inline_static_ifs(model: onnx.ModelProto, feeds: dict[str, np.ndarray]) -> o
     return model
 
 
-def drop_frame_round_trip(model: onnx.ModelProto) -> None:
-    """Drop the Unsqueeze and Reshape that take the (N, 3, H, W) frames to 5-D and back before the first Conv."""
-    unsqueeze = next(node for node in model.graph.node if node.op_type == "Unsqueeze")
-    reshape = next(node for node in model.graph.node if unsqueeze.output[0] in node.input)
-    if reshape.op_type != "Reshape" or "Conv" not in {
-        consumer.op_type for consumer in model.graph.node if reshape.output[0] in consumer.input
-    }:
-        raise RuntimeError(f"unexpected image path after {unsqueeze.name}")
-    frames = unsqueeze.input[0]
-    for node in model.graph.node:
-        node.input[:] = [frames if name == reshape.output[0] else name for name in node.input]
-    model.graph.node.remove(unsqueeze)
-    model.graph.node.remove(reshape)
-    used = {name for node in model.graph.node for name in node.input}
-    for initializer in [tensor for tensor in model.graph.initializer if tensor.name not in used]:
-        model.graph.initializer.remove(initializer)
-
-
 @torch.no_grad()
 def scale_encoder_residual(encoder: DINOv3, scale: float) -> None:
     """Multiply the encoder's residual stream by scale without changing its normalized output."""
@@ -104,6 +96,117 @@ def scale_encoder_residual(encoder: DINOv3, scale: float) -> None:
         norm.eps *= scale**2
 
 
+def space_to_depth_patch_embed(projection: torch.nn.Conv2d) -> torch.nn.Sequential:
+    """A 16x16 stride-16 convolution as a 4x4 stride-4 space-to-depth convolution, then a 4x4 stride-4 one."""
+    out_channels, in_channels = projection.weight.shape[:2]
+    space_to_depth = torch.nn.Conv2d(in_channels, in_channels * 16, 4, 4, bias=False)
+    space_to_depth.weight.data = torch.eye(in_channels * 16).reshape(in_channels * 16, in_channels, 4, 4)
+    patches = torch.nn.Conv2d(in_channels * 16, out_channels, 4, 4)
+    # weight[o, c, 4 * I + i, 4 * J + j] -> [o, 16 * c + 4 * i + j, I, J]
+    weight = projection.weight.data.reshape(out_channels, in_channels, 4, 4, 4, 4)
+    patches.weight.data = weight.permute(0, 1, 3, 5, 2, 4).reshape(out_channels, in_channels * 16, 4, 4).contiguous()
+    patches.bias.data = projection.bias.data.clone()
+    return torch.nn.Sequential(space_to_depth, patches).requires_grad_(False)
+
+
+def rotate_half_rows(tensor: torch.Tensor, num_heads: int) -> torch.Tensor:
+    """Rows of a q or k projection (weight or bias) -> the rows giving rotate_half of its output, per head."""
+    halves = tensor.reshape(num_heads, 2, -1, *tensor.shape[1:])
+    return torch.cat([-halves[:, 1:], halves[:, :1]], dim=1).reshape(tensor.shape)
+
+
+def pad_rope(rope: tuple[torch.Tensor, torch.Tensor], num_prefix: int) -> tuple[torch.Tensor, torch.Tensor]:
+    """(sin, cos) over the patch tokens -> (cos, sin) over all tokens, the prefix tokens unrotated."""
+    sin, cos = rope
+    return torch.cat([torch.ones(num_prefix, cos.shape[-1]), cos]), torch.cat(
+        [torch.zeros(num_prefix, sin.shape[-1]), sin]
+    )
+
+
+def encoder_attention(
+    attention: torch.nn.Module, rope: tuple[torch.Tensor, torch.Tensor], num_prefix: int, score_divisor: float | None
+):
+    """A forward for a DINOv3 Attention with RoPE in the channel layout (module docstring). With score_divisor, the
+    scores are computed overflow-safe (module docstring) instead of by scaled_dot_product_attention."""
+    num_heads, dim = attention.num_heads, attention.proj.in_features
+    head_dim = dim // num_heads
+
+    def with_rotated(tensor):
+        q, k, v = tensor.detach().split(dim)
+        return torch.cat([q, k, v, rotate_half_rows(q, num_heads), rotate_half_rows(k, num_heads)])
+
+    qkv = torch.nn.Linear(dim, 5 * dim)
+    qkv.weight.data = with_rotated(attention.qkv.weight)
+    qkv.bias.data = with_rotated(attention.qkv.bias * attention.qkv.bias_mask)
+    qkv.requires_grad_(False)
+    cos, sin = (table.tile(1, num_heads) for table in pad_rope(rope, num_prefix))
+    q_scale = head_dim**-0.5 / (score_divisor or 1)
+    q_cos, q_sin = cos * q_scale, sin * q_scale
+
+    def forward(x, rope=None):
+        B, N, C = x.shape
+        q, k, v, q_rotated, k_rotated = qkv(x).split(C, dim=-1)
+        q, k, v = (
+            tensor.reshape(B, N, num_heads, head_dim).transpose(1, 2)
+            for tensor in (q * q_cos + q_rotated * q_sin, k * cos + k_rotated * sin, v)
+        )
+        if score_divisor is None:
+            x = torch.nn.functional.scaled_dot_product_attention(q, k, v, scale=1.0)
+        else:
+            scores = q @ k.transpose(-1, -2)
+            x = ((scores - scores.amax(dim=-1, keepdim=True)) * score_divisor).softmax(dim=-1) @ v
+        return attention.proj(x.transpose(1, 2).reshape(B, N, C))
+
+    return forward
+
+
+def trunk_attention(attention: torch.nn.Module, rope: tuple[torch.Tensor, torch.Tensor], num_special: int):
+    """A forward for the frame block's Attention (qk-norm, RoPE) with q and k in the (B * heads, head_dim, 1, tokens)
+    layout (module docstring)."""
+    num_heads, head_dim = attention.num_heads, rope[1].shape[-1]
+    cos, sin = (table.T[None, :, None] for table in pad_rope(rope, num_special))
+    rotate_half = rotate_half_rows(torch.eye(head_dim), 1)[:, :, None, None]  # 1x1 convolution weight
+
+    def heads(t, norm, scale):
+        B, N = t.shape[:2]
+        t = t.reshape(B, N, num_heads, head_dim).permute(0, 2, 3, 1).reshape(B * num_heads, head_dim, 1, N)
+        centered = t - t.mean(dim=1, keepdim=True)
+        variance = (centered * centered).mean(dim=1, keepdim=True)
+        t = centered / torch.sqrt(variance + norm.eps) * norm.weight[:, None, None] + norm.bias[:, None, None]
+        t = t * (cos * scale) + torch.nn.functional.conv2d(t, rotate_half) * (sin * scale)
+        return t.reshape(B, num_heads, head_dim, N).transpose(-1, -2)
+
+    def forward(x, rope=None):
+        B, N, C = x.shape
+        q, k, v = attention.qkv(x).split(C, dim=-1)
+        q = heads(q, attention.q_norm, head_dim**-0.5)
+        k = heads(k, attention.k_norm, 1.0)
+        v = v.reshape(B, N, num_heads, head_dim).transpose(1, 2)
+        x = torch.nn.functional.scaled_dot_product_attention(q, k, v, scale=1.0)
+        return attention.proj(x.transpose(1, 2).reshape(B, N, C))
+
+    return forward
+
+
+def stacked_encode(model: VGGTMu, patch_embed: torch.nn.Module):
+    """A VGGTMu.encode taking stack_frames' layout viewed as (1, N, 3, H, W) (UnconditionedNetwork), with the patch
+    embedding on the stacked frames and the encoder blocks' RoPE baked in (encoder_attention)."""
+    encoder = model.encoder
+
+    def encode(images):
+        _, N, _, H, W = images.shape
+        x = patch_embed(images.reshape(1, 3, N * H, W))  # (1, C, N * H / 16, W / 16)
+        x = x.reshape(x.shape[1], N, -1).permute(1, 2, 0)
+        prefix = torch.cat([encoder.cls_token, encoder.storage_tokens], dim=1).expand(N, -1, -1)
+        x = torch.cat([prefix, x], dim=1)
+        for block in encoder.blocks:
+            x = block(x)
+        x = encoder.norm(x)[:, prefix.shape[1] :]
+        return model.encoder_proj(x)[None]
+
+    return encode
+
+
 @torch.no_grad()
 def fold_normalization_into_patch_embed(model: VGGTMu) -> None:
     """Make the patch embedding take [0, 1] images: conv(W, (x - mean) / std) = conv(W / std, x) - sum(W mean / std)."""
@@ -111,21 +214,6 @@ def fold_normalization_into_patch_embed(model: VGGTMu) -> None:
     mean, std = model.mean.view(1, 3, 1, 1), model.std.view(1, 3, 1, 1)
     projection.bias -= (projection.weight * mean / std).sum(dim=(1, 2, 3))
     projection.weight /= std
-    model.mean.zero_()
-    model.std.fill_(1)
-
-
-def overflow_safe_attention(attention: torch.nn.Module, divisor: float):
-    """A forward for a vggtmu Attention whose scores stay within fp16 range up to divisor * 65504."""
-
-    def forward(x, rope=None):
-        B, N, C = x.shape
-        q, k, v = attention.heads(x, rope)
-        scores = (q / (divisor * q.shape[-1] ** 0.5)) @ k.transpose(-1, -2)
-        scores = (scores - scores.amax(dim=-1, keepdim=True)) * divisor
-        return attention.proj((scores.softmax(dim=-1) @ v).transpose(1, 2).reshape(B, N, C))
-
-    return forward
 
 
 def stack_frames(images: np.ndarray) -> np.ndarray:
@@ -145,8 +233,54 @@ class UnconditionedNetwork(torch.nn.Module):
         ]
 
     def forward(self, images):
-        frames = images.reshape(3, self.frames, -1, images.shape[-1]).transpose(0, 1)
-        return self.network(frames[None], *self.conditioning)
+        # Only the shape is per frame: stacked_encode reads the stacked layout back.
+        frames = images.reshape(1, self.frames, 3, -1, images.shape[-1])
+        return self.network(frames, *self.conditioning)
+
+
+class EncoderNetwork(torch.nn.Module):
+    """The per-frame part: stacked frames (stack_frames) -> encoder tokens (1, N * P, C)."""
+
+    def __init__(self, model: VGGTMu, frames: int) -> None:
+        super().__init__()
+        self.model = model
+        self.frames = frames
+
+    def forward(self, images):
+        tokens = self.model.encode(images.reshape(1, self.frames, 3, -1, images.shape[-1]))
+        return tokens.reshape(1, -1, tokens.shape[-1])
+
+
+class RestNetwork(UnconditionedNetwork):
+    """Everything after the encoder: tokens (1, N * P, C) from EncoderNetwork -> the network outputs."""
+
+    def __init__(self, network: VGGTMuNetwork, frames: int, height: int, width: int) -> None:
+        super().__init__(network, frames)
+        self.images = torch.zeros(1, frames, 3, height, width)  # only its shape is used
+
+    def forward(self, tokens):
+        self.network.model.encode = lambda images: tokens.reshape(1, self.frames, -1, tokens.shape[-1])
+        return self.network(self.images, *self.conditioning)
+
+
+def check_against_original(path: Path, part: str, frames: np.ndarray, feeds: dict[str, np.ndarray]) -> None:
+    """Fail unless the ONNX gives the unmodified model's outputs on these (1, N, 3, H, W) frames: every rewrite is exact
+    in fp32, so this catches a rewrite that no longer matches vggt-mu."""
+    original = VGGTMu.from_pretrained().float().eval()
+    images = torch.from_numpy(frames)
+    with torch.no_grad():
+        if part == "encoder":
+            expected = [original.encode(images).flatten(1, 2)]
+        else:
+            conditioning = conditioning_inputs(Conditioning.empty(1, frames.shape[1])).values()
+            expected = VGGTMuNetwork(original)(images, *(torch.from_numpy(value) for value in conditioning))
+    session = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+    actual = session.run(None, feeds)
+    # Floored at 1: log_scale is one value and can be near 0. fp32 noise is about 1e-4, a broken rewrite about 1.
+    error = max(float(np.abs(a - e.numpy()).max() / max(np.abs(e.numpy()).max(), 1)) for a, e in zip(actual, expected))
+    if error > 1e-2:
+        raise RuntimeError(f"{path} differs from the original model by {error:.2e} (relative, floored at 1)")
+    logger.info("Matches the original model (largest error %.1e, relative, floored at 1)", error)
 
 
 def main():
@@ -158,17 +292,43 @@ def main():
         "--encoder-residual-scale", type=float, default=0.125, help="Keeps the encoder within fp16 range; 1 disables"
     )
     parser.add_argument("--block0-score-divisor", type=float, default=64.0)
-    parser.add_argument("--output", type=Path, help="Default: output/vggt_rk3588/vggtmu_n<N>_<H>x<W>.onnx")
+    parser.add_argument(
+        "--part",
+        choices=["full", "encoder", "rest"],
+        default="full",
+        help="encoder: the per-frame DINOv3 encoder; rest: the trunk and heads on its tokens",
+    )
+    parser.add_argument("--output", type=Path, help="Default: output/vggt_rk3588/vggtmu[_<part>]_n<N>_<H>x<W>.onnx")
     args = parser.parse_args()
-    output = args.output or Path(f"output/vggt_rk3588/vggtmu_n{args.frames}_{args.height}x{args.width}.onnx")
+    suffix = "" if args.part == "full" else f"_{args.part}"
+    output = args.output or Path(f"output/vggt_rk3588/vggtmu{suffix}_n{args.frames}_{args.height}x{args.width}.onnx")
     output.parent.mkdir(parents=True, exist_ok=True)
 
-    network = VGGTMuNetwork(VGGTMu.from_pretrained().float()).eval()
-    scale_encoder_residual(network.model.encoder, args.encoder_residual_scale)
-    fold_normalization_into_patch_embed(network.model)
-    block0_attention = network.model.encoder.blocks[0].attn
-    block0_attention.forward = overflow_safe_attention(block0_attention, args.block0_score_divisor)
-    images = stack_frames(np.random.rand(args.frames, 3, args.height, args.width).astype(np.float32))
+    model = VGGTMu.from_pretrained().float().eval()
+    network = VGGTMuNetwork(model).eval()
+    encoder = model.encoder
+    scale_encoder_residual(encoder, args.encoder_residual_scale)
+    fold_normalization_into_patch_embed(model)
+    num_prefix = 1 + encoder.storage_tokens.shape[1]
+    with torch.no_grad():
+        encoder_rope = encoder.rope_embed(args.height // 16, args.width // 16)
+        trunk_rope = model.rope(args.height // 16, args.width // 16)
+        for index, block in enumerate(encoder.blocks):
+            divisor = args.block0_score_divisor if index == 0 else None
+            block.attn.forward = encoder_attention(block.attn, encoder_rope, num_prefix, divisor)
+        model.frame_block.attn.forward = trunk_attention(model.frame_block.attn, trunk_rope, model.num_special)
+        model.encode = stacked_encode(model, space_to_depth_patch_embed(encoder.patch_embed.proj))
+    frames = np.random.rand(1, args.frames, 3, args.height, args.width).astype(np.float32)
+    images = stack_frames(frames[0])
+    if args.part == "full":
+        exported, input_name, output_names = UnconditionedNetwork(network, args.frames), "images", OUTPUT_NAMES
+    elif args.part == "encoder":
+        exported, input_name, output_names = EncoderNetwork(model, args.frames), "images", ["tokens"]
+    else:
+        exported = RestNetwork(network, args.frames, args.height, args.width)
+        input_name, output_names = "tokens", OUTPUT_NAMES
+        with torch.no_grad():
+            images = EncoderNetwork(model, args.frames)(torch.from_numpy(images)).numpy()
     original_rope_forward = RopeEmbedding.forward
 
     def static_rope(self, H, W):
@@ -176,20 +336,20 @@ def main():
 
     with torch.no_grad(), mock.patch.object(RopeEmbedding, "forward", static_rope):
         torch.onnx.export(
-            UnconditionedNetwork(network, args.frames),
+            exported,
             (torch.from_numpy(images),),
             str(output),
-            input_names=["images"],
-            output_names=OUTPUT_NAMES,
+            input_names=[input_name],
+            output_names=output_names,
             opset_version=17,
             dynamo=False,
         )
-    model, ok = onnxsim.simplify(inline_static_ifs(onnx.load(str(output)), {"images": images}))
+    onnx_model, ok = onnxsim.simplify(inline_static_ifs(onnx.load(str(output)), {input_name: images}))
     if not ok:
         raise RuntimeError("onnxsim check failed")
-    drop_frame_round_trip(model)
-    onnx.save(model, str(output))
-    logger.info("Wrote %s (%d nodes)", output, len(model.graph.node))
+    onnx.save(onnx_model, str(output))
+    logger.info("Wrote %s (%d nodes)", output, len(onnx_model.graph.node))
+    check_against_original(output, args.part, frames, {input_name: images})
 
 
 if __name__ == "__main__":

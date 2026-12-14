@@ -19,8 +19,8 @@ the conflict when they do.
      restate the code, narrate the task, or reference the PR or a caller. One short line, not a paragraph.
 6. **Destructive-action discipline.** No force-push, `git reset --hard`, branch deletion or `--no-verify` without
    explicit user confirmation in the session. In addition:
-   - The VGGT-μ export `vggt_mu/models/vggtmu.onnx` is tracked with git-lfs (`.gitattributes`). Write other
-     derived models under the git-ignored `output/`.
+   - The VGGT-μ export `vggt_mu/models/vggtmu.onnx` and the RK3588 models `vggt_rk3588/models/*.rknn` are
+     tracked with git-lfs (`.gitattributes`). Write other derived models under the git-ignored `output/`.
    - Never commit or overwrite anything under `data/` or `output/` unless the user asks: they hold
      local datasets and results, not repo content.
 7. **Scope discipline.**
@@ -47,7 +47,7 @@ release [da3-v1.0](https://github.com/MapMindAI/EasyDeepVO/releases/tag/da3-v1.0
 | Folder | What it does | Entry point |
 | --- | --- | --- |
 | `vggt_mu/` | Metric VO with VGGT-μ: windows of N frames in onnxruntime, vggt-mu's pose solver; localization benchmark; ONNX export | `python vggt_mu/run_vggt_mu_onnx.py ...` |
-| `vggt_rk3588/` | VGGT-μ on the RK3588 NPU: static ONNX, RKNN conversion, on-board benchmark (in progress) | `python vggt_rk3588/benchmark_npu.py ...` (on the board) |
+| `vggt_rk3588/` | VGGT-μ on the RK3588 NPU: static ONNX, RKNN conversion, the converted models (per-frame encoder, rest), on-board benchmarks (in progress) | `python vggt_rk3588/benchmark_npu.py ...` (on the board) |
 | `common/` | Shared helpers: `geometry.py` (pose alignment, map-frame covariances), `logging_utils.py` | imported |
 
 Shared helpers go in `common/`, imported as `common.*` after a `sys.path` bootstrap to the repo root (see
@@ -96,5 +96,5 @@ plugins). `vggt_mu/` has no automated tests: say so when you change it rather th
 - `docs/README.md` – index of the docs below
 - `docs/repo_structure.md` – directory and file map
 - `docs/development.md` – environment, tests, style, known gaps
-- Benchmark results live on the wiki, not in the repo: [VGGT-μ vs DA3](https://github.com/MapMindAI/EasyDeepVO/wiki/Benchmark---VGGT-mu-vs-DA3), [VGGT-μ Localization](https://github.com/MapMindAI/EasyDeepVO/wiki/Benchmark---VGGT-mu-Localization).
+- Benchmark results live on the wiki, not in the repo: [VGGT-μ vs DA3](https://github.com/MapMindAI/EasyDeepVO/wiki/Benchmark---VGGT-mu-vs-DA3), [VGGT-μ Localization](https://github.com/MapMindAI/EasyDeepVO/wiki/Benchmark---VGGT-mu-Localization), [VGGT-μ on the RK3588 NPU](https://github.com/MapMindAI/EasyDeepVO/wiki/Benchmark---VGGT-mu-RK3588).
   Charts go to the wiki's `images/`; don't commit them here.
