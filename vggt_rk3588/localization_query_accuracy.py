@@ -26,12 +26,13 @@ from scipy.spatial.transform import Rotation
 from vggtmu import VGGTMu
 from vggtmu.conditioning import build_conditioning
 from vggtmu.geometry import encoding_to_hmat, information_matrix
+from vggtmu.model import VGGTMuConfig
 
 repo_root = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(repo_root), str(repo_root / "vggt_mu")]
 from benchmark_localization import SOLVER_CONFIDENCE, THRESHOLDS, intrinsics_matrix, pose_error  # noqa: E402
 from common.logging_utils import configure_logging, get_logger  # noqa: E402
-from export_static_onnx import reference_cache, reference_query  # noqa: E402
+from export_static_onnx import load_model, reference_cache, reference_query  # noqa: E402
 from run_vggt_mu_onnx import center_crop_resize, solve_window  # noqa: E402
 
 logger = get_logger(__name__)
@@ -157,11 +158,12 @@ def main():
     parser.add_argument("--data-root", type=Path, required=True, help="Folder of <pair>/frames/<query frame>/")
     parser.add_argument("--width", type=int, default=224)
     parser.add_argument("--height", type=int, default=256)
+    parser.add_argument("--steps", type=int, default=VGGTMuConfig.steps, help="Loop steps of the trunk")
     parser.add_argument("--limit", type=int, help="First queries of each pair only")
     parser.add_argument("--output-dir", type=Path, default=Path("output/vggt_rk3588/localization_query"))
     args = parser.parse_args()
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = VGGTMu.from_pretrained().float().eval().to(device)
+    model = load_model(args.steps).to(device)
     rows = []
     for pair_dir in sorted(p for p in args.data_root.iterdir() if (p / "frames").is_dir()):
         frame_dirs = sorted((pair_dir / "frames").iterdir())[: args.limit]

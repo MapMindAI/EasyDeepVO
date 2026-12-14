@@ -39,6 +39,7 @@ quaternion; the fov columns of rel_pose_enc are the map frames'), rel_l_params a
 """
 
 import argparse
+import dataclasses
 import sys
 from pathlib import Path
 from unittest import mock
@@ -58,7 +59,7 @@ from vggtmu import VGGTMu  # noqa: E402
 from vggtmu.conditioning import Conditioning  # noqa: E402
 from vggtmu.dinov3 import DINOv3  # noqa: E402
 from vggtmu.layers import RopeEmbedding  # noqa: E402
-from vggtmu.model import ReferenceCache  # noqa: E402
+from vggtmu.model import ReferenceCache, VGGTMuConfig  # noqa: E402
 
 logger = get_logger(__name__)
 
@@ -411,9 +412,16 @@ class QueryNetwork(torch.nn.Module):
         return out["rel_pose_enc"][..., :7], out["rel_l_params"], out["rel_conf"]
 
 
-def original_outputs(part: str, frames: np.ndarray, conditioning: Conditioning) -> list[np.ndarray]:
+def load_model(steps: int) -> VGGTMu:
+    """The released weights, run with `steps` loop steps."""
+    model = VGGTMu.from_pretrained().float().eval()
+    model.cfg = dataclasses.replace(model.cfg, steps=steps)
+    return model
+
+
+def original_outputs(part: str, frames: np.ndarray, conditioning: Conditioning, steps: int) -> list[np.ndarray]:
     """The unmodified model's outputs for a full, encoder or rest part on these (1, N, 3, H, W) frames."""
-    original = VGGTMu.from_pretrained().float().eval()
+    original = load_model(steps)
     images = torch.from_numpy(frames)
     with torch.no_grad():
         if part == "encoder":
@@ -451,13 +459,19 @@ def main():
         "same on trunk_input's x, for known poses and focals (localization); cache and query: the conditioned rest "
         "split as vggt-mu's ReferenceCache, --frames map frames (module docstring)",
     )
-    parser.add_argument("--output", type=Path, help="Default: output/vggt_rk3588/vggtmu[_<part>]_n<N>_<H>x<W>.onnx")
+    parser.add_argument("--steps", type=int, default=VGGTMuConfig.steps, help="Loop steps of the trunk")
+    parser.add_argument(
+        "--output", type=Path, help="Default: output/vggt_rk3588/vggtmu[_<part>]_n<N>_<H>x<W>[_s<steps>].onnx"
+    )
     args = parser.parse_args()
     suffix = "" if args.part == "full" else f"_{args.part}"
-    output = args.output or Path(f"output/vggt_rk3588/vggtmu{suffix}_n{args.frames}_{args.height}x{args.width}.onnx")
+    steps_suffix = "" if args.steps == VGGTMuConfig.steps else f"_s{args.steps}"
+    output = args.output or Path(
+        f"output/vggt_rk3588/vggtmu{suffix}_n{args.frames}_{args.height}x{args.width}{steps_suffix}.onnx"
+    )
     output.parent.mkdir(parents=True, exist_ok=True)
 
-    model = VGGTMu.from_pretrained().float().eval()
+    model = load_model(args.steps)
     network = VGGTMuNetwork(model).eval()
     encoder = model.encoder
     scale_encoder_residual(encoder, args.encoder_residual_scale)
@@ -474,18 +488,16 @@ def main():
     frames = np.random.rand(1, args.frames, 3, args.height, args.width).astype(np.float32)
     images = stack_frames(frames[0])
     output_names = OUTPUT_NAMES
+    conditioning = Conditioning.empty(1, args.frames)
     if args.part == "full":
         exported, input_names, inputs = UnconditionedNetwork(network, args.frames), ["images"], [images]
-        expected = original_outputs(args.part, frames, Conditioning.empty(1, args.frames))
     elif args.part == "encoder":
         exported, input_names, inputs = EncoderNetwork(model, args.frames), ["images"], [images]
         output_names = ["tokens"]
-        expected = original_outputs(args.part, frames, Conditioning.empty(1, args.frames))
     elif args.part == "rest":
         exported, input_names = RestNetwork(network, args.frames, args.height, args.width), ["tokens"]
         with torch.no_grad():
             inputs = [EncoderNetwork(model, args.frames)(torch.from_numpy(images)).numpy()]
-        expected = original_outputs(args.part, frames, Conditioning.empty(1, args.frames))
     elif args.part == "conditioned-rest":
         exported, input_names = ConditionedRestNetwork(network, args.frames, args.height, args.width), ["x"]
         conditioning = random_conditioning(args.frames, args.height, args.width)
@@ -494,9 +506,8 @@ def main():
                 1, args.frames, -1, model.cfg.dim
             )
             inputs = [trunk_input(model, tokens, model.conditioner(conditioning)).numpy()]
-        expected = original_outputs(args.part, frames, conditioning)
     else:  # cache or query: --frames map frames, then a query frame, checked against vggt-mu's ReferenceCache path
-        original = VGGTMu.from_pretrained().float().eval()
+        original = load_model(args.steps)
         all_frames = torch.rand(args.frames + 1, 3, args.height, args.width)
         with torch.no_grad():
             tokens = original.encode(all_frames[None])[0]
@@ -514,6 +525,8 @@ def main():
                 inputs = [query_input(original, tokens[-1], cond_embed[-1]).numpy(), *cache_tensors[:-1]]
                 out = reference_query(original, all_frames[-1], tokens[-1], cache, cond_embed[-1])
                 expected = [out["rel_pose_enc"][..., :7].numpy(), out["rel_l_params"].numpy(), out["rel_conf"].numpy()]
+    if args.part not in ("cache", "query"):
+        expected = original_outputs(args.part, frames, conditioning, args.steps)
     feeds = dict(zip(input_names, inputs))
     original_rope_forward = RopeEmbedding.forward
 

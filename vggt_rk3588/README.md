@@ -97,6 +97,10 @@ the full model. It is less accurate: recall at 0.25 m / 2° drops from 49.8% to 
 with the query's focal length added to its input (`localization_query_accuracy.py`, PyTorch fp32, on the host). A
 cache rebuilt for every query costs more than the full model, so the split only pays off for a fixed set of map frames.
 
+`--steps` sets the trunk's loop steps (default 12, trained with 8 to 16) in `export_static_onnx.py` and
+`localization_query_accuracy.py`; the default output name then ends in `_s<steps>`. `make_reference.py` uses the
+12-step ONNX, so `compare_poses.py` holds only at the default.
+
 ## Without Docker
 
 Export in the vggt-mu environment (`PYTHONPATH=$PWD/vggt-mu/src`); convert in an rknn-toolkit2 environment
