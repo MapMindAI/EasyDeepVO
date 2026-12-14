@@ -19,8 +19,8 @@ the conflict when they do.
      restate the code, narrate the task, or reference the PR or a caller. One short line, not a paragraph.
 6. **Destructive-action discipline.** No force-push, `git reset --hard`, branch deletion or `--no-verify` without
    explicit user confirmation in the session. In addition:
-   - The VGGT-μ export `vggt_mu/models/vggtmu.onnx` and the RK3588 models `vggt_rk3588/models/*.rknn` are
-     tracked with git-lfs (`.gitattributes`). Write other derived models under the git-ignored `output/`.
+   - The VGGT-μ export `vggt_mu/models/vggtmu.onnx` is tracked with git-lfs (`.gitattributes`). Write other
+     derived models, including RKNN models, under the git-ignored `output/`.
    - Never commit or overwrite anything under `data/` or `output/` unless the user asks: they hold
      local datasets and results, not repo content.
 7. **Scope discipline.**
@@ -47,7 +47,7 @@ release [da3-v1.0](https://github.com/MapMindAI/EasyDeepVO/releases/tag/da3-v1.0
 | Folder | What it does | Entry point |
 | --- | --- | --- |
 | `vggt_mu/` | Metric VO with VGGT-μ: windows of N frames in onnxruntime, vggt-mu's pose solver; localization benchmark; ONNX export | `python vggt_mu/run_vggt_mu_onnx.py ...` |
-| `vggt_rk3588/` | VGGT-μ on the RK3588 NPU: static ONNX, RKNN conversion, the converted models (per-frame encoder, rest), on-board benchmarks (in progress) | `python vggt_rk3588/benchmark_npu.py ...` (on the board) |
+| `vggt_rk3588/` | VGGT-μ on the RK3588 NPU: static ONNX, RKNN conversion (per-frame encoder, rest), on-board benchmarks (in progress) | `python vggt_rk3588/benchmark_npu.py ...` (on the board) |
 | `artifacts/` | `Dockerfile`: host image with the VGGT-μ env and an rknn-toolkit2 env (CI: `docker.yml`) | `docker build -f artifacts/Dockerfile .` |
 | `common/` | Shared helpers: `geometry.py` (pose alignment, map-frame covariances), `logging_utils.py` | imported |
 

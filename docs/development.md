@@ -20,7 +20,7 @@ easydeepvo python vggt_mu/run_vggt_mu_onnx.py --image-dir data/<sequence>
 easydeepvo bash   # a shell for development
 ```
 
-`vggt_mu/models/vggtmu.onnx` and `vggt_rk3588/models/*.rknn` are stored with git-lfs: run `git lfs pull` if it is a pointer file.
+`vggt_mu/models/vggtmu.onnx` is stored with git-lfs: run `git lfs pull` if it is a pointer file.
 
 ## Test data
 
