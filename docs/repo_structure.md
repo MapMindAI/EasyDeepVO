@@ -16,6 +16,9 @@ EasyDeepVO/
 │   ├── export_onnx.py         CLI: VGGT-μ network -> ONNX with dynamic frames and size, checked against PyTorch
 │   ├── benchmark_localization.py  CLI: query + retrieved map frames -> query pose, vs ground truth
 │   ├── analyze_localization_uncertainty.py  CLI: benchmark JSON -> query confidence / covariance vs error, plots
+│   ├── map_frame_selection.py Strategies that pick a query's map frames from a rough pose prior
+│   ├── benchmark_map_selection.py  CLI: the same queries with each strategy's map frames, full PyTorch model
+│   ├── pytorch_model.py       The PyTorch model in fp32 and its known-map conditioning
 │   └── models/vggtmu.onnx     The export (git-lfs)
 │
 ├── vggt_rk3588/               VGGT-μ on the RK3588 NPU (in progress)
