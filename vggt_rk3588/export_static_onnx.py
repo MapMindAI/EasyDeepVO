@@ -39,7 +39,6 @@ quaternion; the fov columns of rel_pose_enc are the map frames'), rel_l_params a
 """
 
 import argparse
-import dataclasses
 import sys
 from pathlib import Path
 from unittest import mock
@@ -54,6 +53,7 @@ repo_root = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(repo_root), str(repo_root / "vggt_mu")]
 from common.logging_utils import configure_logging, get_logger  # noqa: E402
 from export_onnx import OUTPUT_NAMES, VGGTMuNetwork, random_conditioning  # noqa: E402
+from pytorch_model import load_model  # noqa: E402
 from run_vggt_mu_onnx import conditioning_inputs  # noqa: E402
 from vggtmu import VGGTMu  # noqa: E402
 from vggtmu.conditioning import Conditioning  # noqa: E402
@@ -410,13 +410,6 @@ class QueryNetwork(torch.nn.Module):
         )
         out = query_edges(model, x, cache)
         return out["rel_pose_enc"][..., :7], out["rel_l_params"], out["rel_conf"]
-
-
-def load_model(steps: int) -> VGGTMu:
-    """The released weights, run with `steps` loop steps."""
-    model = VGGTMu.from_pretrained().float().eval()
-    model.cfg = dataclasses.replace(model.cfg, steps=steps)
-    return model
 
 
 def original_outputs(part: str, frames: np.ndarray, conditioning: Conditioning, steps: int) -> list[np.ndarray]:

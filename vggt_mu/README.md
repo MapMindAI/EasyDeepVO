@@ -8,6 +8,9 @@ ONNX and run in onnxruntime. Benchmark against DA3: [wiki](https://github.com/Ma
 | `run_vggt_mu_onnx.py` | Runs a folder of images through the model in windows of N frames sharing one frame; writes a TUM trajectory in metres and per-frame intrinsics |
 | `benchmark_localization.py` | Localizes query frames from their retrieved map frames (known poses) and scores them against ground truth and the EdgeMap localizer |
 | `analyze_localization_uncertainty.py` | Checks the confidence and covariance of the benchmark's query poses against the ground-truth error: confidence vs error, chi-squared coverage, whitened-error plots |
+| `map_frame_selection.py` | Strategies that pick a query's map frames from a rough pose prior: distance, covisibility, coverage, baseline, retrieval |
+| `benchmark_map_selection.py` | Localizes the same queries with each strategy's map frames and compares their accuracy |
+| `pytorch_model.py` | Loads the PyTorch model in fp32 and conditions it on known map poses; shared with `vggt_rk3588/` |
 | `export_onnx.py` | Exports the VGGT-μ network with a dynamic frame count and image size and optional known poses and focal lengths, and checks it against PyTorch at several shapes |
 | `models/vggtmu.onnx` | The export (461 MiB, git-lfs) |
 
@@ -66,6 +69,23 @@ coverage, and the error whitened by the covariance, so a calibrated one puts the
 ```bash
 python vggt_mu/analyze_localization_uncertainty.py output/vggt_mu_localization  # -> output/vggt_mu_localization_uncertainty/
 ```
+
+## Map frame selection benchmark
+
+```bash
+python vggt_mu/benchmark_map_selection.py  # data/vggt_mu_map_selection -> output/vggt_mu_map_selection/
+```
+
+Runs the full PyTorch model on each query with the map frames every strategy of `map_frame_selection.py` picks; the
+module docstrings have the strategies, the method and the dataset layout. `--priors` sets the prior's error as
+METRES:DEGREES (default 1:15), `--counts` the map frames per query (default 5), `--query-step` the share of queries
+used (default every 5th), and `--pairs` / `--strategies` a subset. `--previous-query image pose` also runs each
+strategy with the last query's image added, without its pose and with the pose estimated for it; the last query is at
+least `--previous-min-delta` METRES:DEGREES away (default 0.5:15, either one is enough).
+
+Writes `results.csv` (picked frames, pose and errors per run; rows already there are not run again, so use a new
+`--output-dir` after changing the model, the image size, `--previous-min-delta` or a strategy) and `summary.md` (recall
+and median errors, with the queries no map frame is near scored apart).
 
 ## Export
 

@@ -17,14 +17,12 @@ import csv
 import json
 import sys
 from pathlib import Path
-from unittest import mock
 
 import cv2
 import numpy as np
 import torch
 from scipy.spatial.transform import Rotation
 from vggtmu import VGGTMu
-from vggtmu.conditioning import build_conditioning
 from vggtmu.geometry import encoding_to_hmat, information_matrix
 from vggtmu.model import VGGTMuConfig
 
@@ -32,7 +30,8 @@ repo_root = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(repo_root), str(repo_root / "vggt_mu")]
 from benchmark_localization import SOLVER_CONFIDENCE, THRESHOLDS, intrinsics_matrix, pose_error  # noqa: E402
 from common.logging_utils import configure_logging, get_logger  # noqa: E402
-from export_static_onnx import load_model, reference_cache, reference_query  # noqa: E402
+from export_static_onnx import reference_cache, reference_query  # noqa: E402
+from pytorch_model import known_map_conditioning, load_model  # noqa: E402
 from run_vggt_mu_onnx import center_crop_resize, solve_window  # noqa: E402
 
 logger = get_logger(__name__)
@@ -88,27 +87,14 @@ def query_poses(model: VGGTMu, frame_dir: Path, meta: dict, width: int, height: 
     crops = [center_crop_resize(cv2.imread(str(frame_dir / name)), width, height) for name in names]
     input_K = np.stack([np.linalg.inv(to_original) @ K for (_, to_original), K in zip(crops, raw_K)])
     map_c2w = np.array([r["pose"]["T_wc"] for r in retrieved])
-    centre = map_c2w[:, :3, 3].mean(0)
-    local_c2w = np.concatenate([map_c2w, np.eye(4)[None]])
-    local_c2w[:-1, :3, 3] -= centre
-    poses_w2c = torch.from_numpy(np.linalg.inv(local_c2w)).float()[None]
-    is_map = torch.arange(len(names))[None] < len(retrieved)
-    cond = build_conditioning(
-        poses_w2c,
-        torch.from_numpy(input_K).float()[None],
-        (height, width),
-        is_map,
-        torch.ones_like(is_map),
-        torch.tensor([True]),
-    )
+    cond, poses_w2c, centre = known_map_conditioning(map_c2w, input_K, (height, width))
     if not cond.pose_mask.any():
         return None
     images = torch.from_numpy(np.stack([image for image, _ in crops])).to(device)
     device_cond = cond.to(device)
     R = len(retrieved)
     tokens = model.encode(images[None])
-    with mock.patch.object(VGGTMu, "_autocast", staticmethod(lambda images: torch.autocast("cpu", enabled=False))):
-        outputs = {k: v.cpu() for k, v in model(images[None], device_cond, tokens=tokens).items()}
+    outputs = {k: v.cpu() for k, v in model(images[None], device_cond, tokens=tokens).items()}
     cond_embed = model.conditioner(device_cond)[0]
     unit_m = float(cond.scale[0])
     full_c2w, _ = solve_window(outputs, (height, width), cond, poses_w2c)
