@@ -6,6 +6,11 @@ strategy of map_frame_selection.py picks, map poses and all focal lengths known 
 moved by exactly `--priors` METRES:DEGREES, horizontally in a random direction and in yaw with a random sign, the same
 for every strategy.
 
+`--previous-query` adds the image of the last query (of all in the session, whatever `--query-step`) that is at least
+`--previous-min-delta` METRES or DEGREES from this one by ground truth, standing in for odometry. Its rows are named
+<strategy>+previous_<mode>: `image` without its pose, `pose` with the pose this same configuration gave it, so every
+query is localized in order and errors can carry over.
+
 References: `edge_map_retrieval`, the frames the EdgeMap localizer's global retrieval returned (at most 8, whatever the
 frame count); `edge_map`, the EdgeMap localizer's own pose (failures are misses); and `prior`, the prior itself.
 
@@ -72,20 +77,19 @@ class Localizer:
         return self.encoded[path]
 
     @torch.no_grad()
-    def localize(
-        self, map_paths: list[Path], map_c2w: np.ndarray, map_K: np.ndarray, query_path: Path, query_K: np.ndarray
-    ) -> tuple[np.ndarray, float]:
-        """The query's camera-to-world pose and its best map-to-query edge confidence."""
-        encoded = [self.encode(path) for path in (*map_paths, query_path)]
-        input_K = np.stack([np.linalg.inv(e[2]) @ K for e, K in zip(encoded, [*map_K, query_K])])
+    def localize(self, paths: list[Path], K: np.ndarray, known_c2w: np.ndarray) -> tuple[np.ndarray, float]:
+        """The camera-to-world pose of the last image, the query, and its best edge confidence from the images of known
+        pose, which come first."""
+        encoded = [self.encode(path) for path in paths]
+        input_K = np.stack([np.linalg.inv(e[2]) @ k for e, k in zip(encoded, K)])
         image_hw = (self.height, self.width)
-        cond, poses_w2c, centre = known_map_conditioning(map_c2w, input_K, image_hw)
+        cond, poses_w2c, centre = known_map_conditioning(known_c2w, input_K, image_hw)
         tokens = torch.stack([e[0] for e in encoded])[None].to(self.device)
         images = torch.empty(1, len(encoded), 3, *image_hw, device=self.device)  # only its shape is read
         outputs = {k: v.cpu() for k, v in self.model(images, cond.to(self.device), tokens=tokens).items()}
         c2w, _ = solve_window(outputs, image_hw, cond, poses_w2c)
         c2w[:, :3, 3] += centre
-        return c2w[-1], float(torch.sigmoid(outputs["rel_conf"][0, :-1, -1]).max())
+        return c2w[-1], float(torch.sigmoid(outputs["rel_conf"][0, : len(known_c2w), -1]).max())
 
 
 def perturbed(gt_c2w: np.ndarray, metres: float, degrees: float, random: np.random.Generator) -> np.ndarray:
@@ -141,12 +145,15 @@ def main():
     parser.add_argument("--strategies", nargs="+", choices=list(STRATEGIES), default=list(STRATEGIES))
     parser.add_argument("--counts", nargs="+", type=int, default=[5], help="Map frames per query")
     parser.add_argument("--priors", nargs="+", default=["1:15"], help="Prior errors, METRES:DEGREES")
+    parser.add_argument("--previous-query", nargs="+", choices=["image", "pose"], default=[])
+    parser.add_argument("--previous-min-delta", default="0.5:15", help="METRES:DEGREES, either one is enough")
     parser.add_argument("--query-step", type=int, default=5, help="Use every query-step-th query of each pair")
     parser.add_argument("--width", type=int, default=224)
     parser.add_argument("--height", type=int, default=256)
     parser.add_argument("--steps", type=int, default=12, help="Loop steps of the trunk")
     parser.add_argument("--output-dir", type=Path, default=Path("output/vggt_mu_map_selection"))
     args = parser.parse_args()
+    min_delta_m, min_delta_deg = map(float, args.previous_min_delta.split(":"))
 
     localizer = Localizer(args.steps, args.width, args.height)
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -168,52 +175,90 @@ def main():
             map_frames = MapFrames.load(args.data_root / "maps" / pair["map"])
             map_paths = [map_frames.image_dir / name for name in map_frames.names]
             descriptors = np.stack([localizer.encode(path)[1] for path in map_paths])
-            for query in pair["queries"][:: args.query_step]:
-                query_path = args.data_root / "queries" / pair["session"] / "images" / query["image"]
-                gt_c2w, query_K = np.array(query["gt_c2w"]), np.array(query["K"])
+            query_dir = args.data_root / "queries" / pair["session"] / "images"
+            queries_c2w = np.array([query["gt_c2w"] for query in pair["queries"]])
+            scored_frames = [str(query["query_frame"]) for query in pair["queries"][:: args.query_step]]
+            # A chain with a row missing runs from the first query: the poses of unscored queries are not saved.
+            chains = {
+                ("" if strategy in PRIOR_FREE else prior, str(count), f"{strategy}+previous_pose")
+                for prior in args.priors
+                for count in args.counts
+                for strategy in args.strategies
+                if "pose" in args.previous_query
+            }
+            chains = {c for c in chains if any((pair_path.stem, frame, *c) not in done for frame in scored_frames)}
+            estimated_c2w: dict[tuple, np.ndarray] = {}  # by chain and query index
+            for index, query in enumerate(pair["queries"]):
+                scored = index % args.query_step == 0
+                if not scored and not chains:
+                    continue
+                query_path = query_dir / query["image"]
+                gt_c2w, query_K = queries_c2w[index], np.array(query["K"])
                 covered = str(int(is_covered(map_frames.c2w, gt_c2w)))
+                delta_m, delta_deg = pose_distances(queries_c2w[:index], gt_c2w)
+                apart = np.flatnonzero((delta_m >= min_delta_m) | (delta_deg >= min_delta_deg))
+                previous = int(apart[-1]) if len(apart) else None
 
                 def key_of(prior: str, count: int | str, strategy: str) -> tuple[str, ...]:
                     return pair_path.stem, str(query["query_frame"]), prior, str(count), strategy
 
+                def pending(key: tuple) -> bool:
+                    return scored and key not in done
+
                 def record(key: tuple, picked: list[int], confidence: float | None, c2w: np.ndarray | None) -> None:
+                    if not pending(key):
+                        return
                     row = dict(zip(KEY, key)) | {"covered": covered} | result_columns(picked, confidence, c2w, gt_c2w)
                     writer.writerow(row)
                     rows.append(row)
                     done.add(key)
 
-                def run(key: tuple, picked: list[int]) -> None:
-                    c2w, confidence = localizer.localize(
-                        [map_paths[i] for i in picked],
-                        map_frames.c2w[picked],
-                        map_frames.K[picked],
-                        query_path,
-                        query_K,
-                    )
-                    record(key, picked, confidence, c2w)
+                def localize(
+                    picked: list[int], previous_index: int | None = None, previous_c2w: np.ndarray | None = None
+                ) -> tuple[np.ndarray, float]:
+                    paths, K = [map_paths[i] for i in picked], [*map_frames.K[picked]]
+                    known_c2w = map_frames.c2w[picked]
+                    if previous_index is not None:
+                        paths.append(query_dir / pair["queries"][previous_index]["image"])
+                        K.append(np.array(pair["queries"][previous_index]["K"]))
+                    if previous_c2w is not None:
+                        known_c2w = np.concatenate([known_c2w, previous_c2w[None]])
+                    return localizer.localize([*paths, query_path], np.stack([*K, query_K]), known_c2w)
+
+                def run(key: tuple, picked: list[int], previous_index: int | None = None) -> None:
+                    if pending(key):
+                        c2w, confidence = localize(picked, previous_index)
+                        record(key, picked, confidence, c2w)
 
                 edge_map = query["edge_map"]
-                if (key := key_of("", "", "edge_map")) not in done:
-                    record(key, edge_map["retrieved"], None, np.array(edge_map["c2w"]) if "c2w" in edge_map else None)
-                if (key := key_of("", "", "edge_map_retrieval")) not in done:
-                    if len(edge_map["retrieved"]) >= 2:
-                        run(key, edge_map["retrieved"])
-                    else:
-                        record(key, edge_map["retrieved"], None, None)
+                edge_map_c2w = np.array(edge_map["c2w"]) if "c2w" in edge_map else None
+                record(key_of("", "", "edge_map"), edge_map["retrieved"], None, edge_map_c2w)
+                key = key_of("", "", "edge_map_retrieval")
+                if len(edge_map["retrieved"]) >= 2:
+                    run(key, edge_map["retrieved"])
+                else:
+                    record(key, edge_map["retrieved"], None, None)
                 similarity = descriptors @ localizer.encode(query_path)[1]
                 image_size = cv2.imread(str(query_path)).shape[1::-1]
                 for prior in args.priors:
                     metres, degrees = map(float, prior.split(":"))
                     prior_c2w = perturbed(gt_c2w, metres, degrees, np.random.default_rng(query["query_frame"]))
-                    if (key := key_of(prior, "", "prior")) not in done:
-                        record(key, [], None, prior_c2w)
+                    record(key_of(prior, "", "prior"), [], None, prior_c2w)
                     random = np.random.default_rng(query["query_frame"])
                     selector = Selector(map_frames, prior_c2w, query_K, image_size, similarity, random)
                     for count in args.counts:
                         for strategy in args.strategies:
-                            key = key_of("" if strategy in PRIOR_FREE else prior, count, strategy)
-                            if key not in done:
-                                run(key, STRATEGIES[strategy](selector, count))
+                            prior_key = "" if strategy in PRIOR_FREE else prior
+                            picked = STRATEGIES[strategy](selector, count)
+                            run(key_of(prior_key, count, strategy), picked)
+                            if "image" in args.previous_query:
+                                run(key_of(prior_key, count, f"{strategy}+previous_image"), picked, previous)
+                            key = key_of(prior_key, count, f"{strategy}+previous_pose")
+                            chain = key[2:]
+                            if chain in chains and (chain, index) not in estimated_c2w:
+                                c2w, confidence = localize(picked, previous, estimated_c2w.get((chain, previous)))
+                                estimated_c2w[chain, index] = c2w
+                                record(key, picked, confidence, c2w)
             f.flush()
             logger.info("%s done", pair_path.stem)
     parts = [("Covered queries", "1"), ("Uncovered queries", "0")]

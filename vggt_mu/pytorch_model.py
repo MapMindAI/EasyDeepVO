@@ -19,12 +19,13 @@ def load_model(steps: int) -> VGGTMu:
 def known_map_conditioning(
     map_c2w: np.ndarray, input_K: np.ndarray, image_hw: tuple[int, int]
 ) -> tuple[Conditioning, torch.Tensor, np.ndarray]:
-    """For R map frames then the query, with the map poses and all R + 1 focal lengths known: the conditioning, the
-    (1, R + 1, 4, 4) world-to-camera poses for solve_window (the query's is a placeholder), and the mean map camera
-    centre that both are relative to."""
+    """For the R map frames then the images of unknown pose (the query last), N in all, with every focal length known:
+    the conditioning, the (1, N, 4, 4) world-to-camera poses for solve_window (placeholders where unknown), and the mean
+    map camera centre that both are relative to."""
     centre = map_c2w[:, :3, 3].mean(0)
-    local_c2w = np.concatenate([map_c2w, np.eye(4)[None]])
-    local_c2w[:-1, :3, 3] -= centre
+    local_c2w = np.tile(np.eye(4), (len(input_K), 1, 1))
+    local_c2w[: len(map_c2w)] = map_c2w
+    local_c2w[: len(map_c2w), :3, 3] -= centre
     poses_w2c = torch.from_numpy(np.linalg.inv(local_c2w)).float()[None]
     is_map = torch.arange(len(local_c2w))[None] < len(map_c2w)
     cond = build_conditioning(
