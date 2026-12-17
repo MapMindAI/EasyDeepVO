@@ -10,6 +10,7 @@ ONNX and run in onnxruntime. Benchmark against DA3: [wiki](https://github.com/Ma
 | `analyze_localization_uncertainty.py` | Checks the confidence and covariance of the benchmark's query poses against the ground-truth error: confidence vs error, chi-squared coverage, whitened-error plots |
 | `map_frame_selection.py` | Strategies that pick a query's map frames from a rough pose prior: distance, covisibility, coverage, baseline, retrieval |
 | `benchmark_map_selection.py` | Localizes the same queries with each strategy's map frames and compares their accuracy |
+| `benchmark_map_features.py` | Localizes queries from map frame features computed offline (whole map or small groups) plus a few loop steps, against the normal model |
 | `pytorch_model.py` | Loads the PyTorch model in fp32 and conditions it on known map poses; shared with `vggt_rk3588/` |
 | `export_onnx.py` | Exports the VGGT-μ network with a dynamic frame count and image size and optional known poses and focal lengths, and checks it against PyTorch at several shapes |
 | `models/vggtmu.onnx` | The export (461 MiB, git-lfs) |
@@ -86,6 +87,17 @@ least `--previous-min-delta` METRES:DEGREES away (default 0.5:15, either one is 
 Writes `results.csv` (picked frames, pose and errors per run; rows already there are not run again, so use a new
 `--output-dir` after changing the model, the image size, `--previous-min-delta` or a strategy) and `summary.md` (recall
 and median errors, with the queries no map frame is near scored apart).
+
+## Precomputed map features benchmark
+
+```bash
+python vggt_mu/benchmark_map_features.py  # data/vggt_mu_map_selection -> output/vggt_mu_map_features/
+```
+
+Runs the map through the trunk once offline, then localizes each query with the stored states of `--count` map frames
+(default 4) and m more loop steps (`--join-steps`). The module docstring has the ways to join the query and the sources
+of map features: the whole map (`--map-frames` keyframes, default 500) or groups of `--count` frames. Writes
+`results.csv` and `summary.md`. The stored states of 500 frames take about 4.5 GiB of host memory. Results: [wiki](https://github.com/MapMindAI/EasyDeepVO/wiki/Benchmark---VGGT-mu-Precomputed-Map-Features).
 
 ## Export
 

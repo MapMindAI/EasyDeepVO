@@ -18,6 +18,7 @@ EasyDeepVO/
 │   ├── analyze_localization_uncertainty.py  CLI: benchmark JSON -> query confidence / covariance vs error, plots
 │   ├── map_frame_selection.py Strategies that pick a query's map frames from a rough pose prior
 │   ├── benchmark_map_selection.py  CLI: the same queries with each strategy's map frames, full PyTorch model
+│   ├── benchmark_map_features.py  CLI: queries from precomputed map features and a few more loop steps
 │   ├── pytorch_model.py       The PyTorch model in fp32 and its known-map conditioning
 │   └── models/vggtmu.onnx     The export (git-lfs)
 │
