@@ -39,6 +39,7 @@ quaternion; the fov columns of rel_pose_enc are the map frames'), rel_l_params a
 """
 
 import argparse
+import itertools
 import sys
 from pathlib import Path
 from unittest import mock
@@ -55,6 +56,13 @@ from common.logging_utils import configure_logging, get_logger  # noqa: E402
 from export_onnx import OUTPUT_NAMES, VGGTMuNetwork, random_conditioning  # noqa: E402
 from pytorch_model import load_model  # noqa: E402
 from run_vggt_mu_onnx import conditioning_inputs  # noqa: E402
+from sparse_global_attention import (  # noqa: E402
+    GlobalAttentionConfig,
+    KeySplit,
+    TokenLayout,
+    install_global_attention,
+    split_keys,
+)
 from vggtmu import VGGTMu  # noqa: E402
 from vggtmu.conditioning import Conditioning  # noqa: E402
 from vggtmu.dinov3 import DINOv3  # noqa: E402
@@ -193,6 +201,36 @@ def trunk_attention(attention: torch.nn.Module, rope: tuple[torch.Tensor, torch.
         v = v.reshape(B, N, num_heads, head_dim).transpose(1, 2)
         x = torch.nn.functional.scaled_dot_product_attention(q, k, v, scale=1.0)
         return attention.proj(x.transpose(1, 2).reshape(B, N, C))
+
+    return forward
+
+
+def coverage_attention(attention: torch.nn.Module, splits: list[KeySplit | None]):
+    """A forward for the global block's Attention in which every query attends to the special tokens and coverage keys
+    only, splits giving those of each loop step (None: dense): sparse_global_attention.py with top_key_ratio 0.
+
+    The log(beta) bias enters as one more channel, 1 in q and the bias in k, so that RKNN still fuses the attention into
+    one operator, and q has its own projection: splitting a joint one made RKNN reshape on the CPU."""
+    num_heads, dim = attention.num_heads, attention.proj.in_features
+    head_dim = dim // num_heads
+    q_projection, kv_projection = torch.nn.Linear(dim, dim), torch.nn.Linear(dim, 2 * dim)
+    bias = attention.qkv.bias * attention.qkv.bias_mask
+    q_projection.weight.data, kv_projection.weight.data = attention.qkv.weight.detach().split([dim, 2 * dim])
+    q_projection.bias.data, kv_projection.bias.data = bias.detach().split([dim, 2 * dim])
+    q_projection.requires_grad_(False), kv_projection.requires_grad_(False)
+    calls = itertools.cycle(splits)
+    dense_forward = attention.forward
+
+    def forward(x, rope=None):
+        split = next(calls)
+        if split is None:
+            return dense_forward(x)
+        q = attention.q_norm(q_projection(x).reshape(1, -1, num_heads, head_dim)).transpose(1, 2) * head_dim**-0.5
+        k, v = kv_projection(x[:, split.shared_ids]).reshape(1, -1, 2 * num_heads, head_dim).transpose(1, 2).chunk(2, 1)
+        k_bias = split.coverage_bias()[None, None, :, None].expand(1, num_heads, -1, 1)
+        q, k = torch.cat([q, torch.ones_like(q[..., :1])], dim=-1), torch.cat([attention.k_norm(k), k_bias], dim=-1)
+        x = torch.nn.functional.scaled_dot_product_attention(q, k, v, scale=1.0)
+        return attention.proj(x.transpose(1, 2).reshape(1, -1, dim))
 
     return forward
 
@@ -412,9 +450,13 @@ class QueryNetwork(torch.nn.Module):
         return out["rel_pose_enc"][..., :7], out["rel_l_params"], out["rel_conf"]
 
 
-def original_outputs(part: str, frames: np.ndarray, conditioning: Conditioning, steps: int) -> list[np.ndarray]:
-    """The unmodified model's outputs for a full, encoder or rest part on these (1, N, 3, H, W) frames."""
+def original_outputs(
+    part: str, frames: np.ndarray, conditioning: Conditioning, steps: int, global_attention: GlobalAttentionConfig
+) -> list[np.ndarray]:
+    """The outputs of the model without this file's rewrites for a full, encoder or rest part on these (1, N, 3, H, W)
+    frames."""
     original = load_model(steps)
+    install_global_attention(original, global_attention)
     images = torch.from_numpy(frames)
     with torch.no_grad():
         if part == "encoder":
@@ -452,15 +494,35 @@ def main():
         "same on trunk_input's x, for known poses and focals (localization); cache and query: the conditioned rest "
         "split as vggt-mu's ReferenceCache, --frames map frames (module docstring)",
     )
+    parser.add_argument(
+        "--coverage-key-budget",
+        type=float,
+        help="Global attention to the special tokens and this fraction of all tokens as coverage keys, instead of to all "
+        "tokens (full, rest and conditioned-rest parts); approximate, see docs/sparse_global_attention.md",
+    )
+    parser.add_argument(
+        "--coverage-steps", type=int, help="Apply --coverage-key-budget to the first loop steps only (default: all)"
+    )
     parser.add_argument("--steps", type=int, default=VGGTMuConfig.steps, help="Loop steps of the trunk")
     parser.add_argument(
-        "--output", type=Path, help="Default: output/vggt_rk3588/vggtmu[_<part>]_n<N>_<H>x<W>[_s<steps>].onnx"
+        "--output",
+        type=Path,
+        help="Default: output/vggt_rk3588/vggtmu[_<part>]_n<N>_<H>x<W>[_s<steps>][_coverage<percent>x<steps>].onnx",
     )
     args = parser.parse_args()
+    if args.coverage_key_budget and args.part not in ("full", "rest", "conditioned-rest"):
+        parser.error("--coverage-key-budget applies to the full, rest and conditioned-rest parts")
     suffix = "" if args.part == "full" else f"_{args.part}"
     steps_suffix = "" if args.steps == VGGTMuConfig.steps else f"_s{args.steps}"
+    coverage_steps = args.steps if args.coverage_steps is None else args.coverage_steps
+    coverage_suffix, global_attention, cpu = "", GlobalAttentionConfig(), torch.device("cpu")
+    if args.coverage_key_budget:
+        global_attention = GlobalAttentionConfig(
+            "sparse", key_budget=args.coverage_key_budget, top_key_ratio=0.0, sparse_steps=coverage_steps
+        )
+        coverage_suffix = f"_coverage{100 * args.coverage_key_budget:g}x{coverage_steps}"
     output = args.output or Path(
-        f"output/vggt_rk3588/vggtmu{suffix}_n{args.frames}_{args.height}x{args.width}{steps_suffix}.onnx"
+        f"output/vggt_rk3588/vggtmu{suffix}_n{args.frames}_{args.height}x{args.width}{steps_suffix}{coverage_suffix}.onnx"
     )
     output.parent.mkdir(parents=True, exist_ok=True)
 
@@ -477,6 +539,15 @@ def main():
             divisor = args.block0_score_divisor if index == 0 else None
             block.attn.forward = encoder_attention(block.attn, encoder_rope, num_prefix, divisor)
         model.frame_block.attn.forward = trunk_attention(model.frame_block.attn, trunk_rope, model.num_special)
+        if args.coverage_key_budget:
+            layout = TokenLayout(args.frames, model.num_special, args.height // 16, args.width // 16)
+            num_tokens = args.frames * (layout.num_special + layout.rows * layout.columns)
+            budget, top_key_ratio = global_attention.key_budget, global_attention.top_key_ratio
+            splits = [
+                None if global_attention.is_dense(num_tokens, i) else split_keys(layout, budget, top_key_ratio, i, cpu)
+                for i in range(args.steps)
+            ]
+            model.global_block.attn.forward = coverage_attention(model.global_block.attn, splits)
         model.encode = stacked_encode(model, space_to_depth_patch_embed(encoder.patch_embed.proj))
     frames = np.random.rand(1, args.frames, 3, args.height, args.width).astype(np.float32)
     images = stack_frames(frames[0])
@@ -519,7 +590,7 @@ def main():
                 out = reference_query(original, all_frames[-1], tokens[-1], cache, cond_embed[-1])
                 expected = [out["rel_pose_enc"][..., :7].numpy(), out["rel_l_params"].numpy(), out["rel_conf"].numpy()]
     if args.part not in ("cache", "query"):
-        expected = original_outputs(args.part, frames, conditioning, args.steps)
+        expected = original_outputs(args.part, frames, conditioning, args.steps, global_attention)
     feeds = dict(zip(input_names, inputs))
     original_rope_forward = RopeEmbedding.forward
 

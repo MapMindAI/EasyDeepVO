@@ -57,6 +57,14 @@ def window_ids(num_frames: int, n: int) -> list[list[int]]:
     return windows
 
 
+def chain_window(poses_c2w: dict[int, np.ndarray], ids: list[int], window_c2w: np.ndarray) -> None:
+    """Add a window's frames to poses_c2w, placed on the last frame it shares with them."""
+    shared = max((k for k, i in enumerate(ids) if i in poses_c2w), default=None)
+    world_from_window = np.eye(4) if shared is None else poses_c2w[ids[shared]] @ np.linalg.inv(window_c2w[shared])
+    for k, i in enumerate(ids):
+        poses_c2w.setdefault(i, world_from_window @ window_c2w[k])
+
+
 def conditioning_inputs(cond: Conditioning) -> dict[str, np.ndarray]:
     """The ONNX conditioning inputs of a vggtmu Conditioning."""
     return {
@@ -123,12 +131,9 @@ class VGGTMuOnnx:
                 for i in ids
             }
             c2w, K, _ = self.predict(np.stack([loaded[i][0] for i in ids]))
-            anchor = max((k for k, i in enumerate(ids) if i in poses_c2w), default=None)
-            world_from_window = np.eye(4) if anchor is None else poses_c2w[ids[anchor]] @ np.linalg.inv(c2w[anchor])
+            chain_window(poses_c2w, ids, c2w)
             for k, i in enumerate(ids):
-                if i not in poses_c2w:
-                    poses_c2w[i] = world_from_window @ c2w[k]
-                    intrinsics[i] = loaded[i][1] @ K[k]
+                intrinsics.setdefault(i, loaded[i][1] @ K[k])
         elapsed_ms = (time.perf_counter() - start) * 1000
         logger.info(
             "%d frames in %d windows: %.1f ms/frame (image loading included)",
