@@ -28,12 +28,14 @@ import argparse
 import csv
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import cv2
 import numpy as np
 import torch
 from scipy.spatial.transform import Rotation
+from vggtmu.conditioning import Conditioning
 
 repo_root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(repo_root))
@@ -76,20 +78,38 @@ class Localizer:
             self.encoded[path] = tokens[0, 0].cpu(), class_token / np.linalg.norm(class_token), to_original
         return self.encoded[path]
 
+    def input_intrinsics(self, paths: list[Path], K: np.ndarray) -> np.ndarray:
+        """The images' K, given in their original pixels, in the pixels of the model's input."""
+        return np.stack([np.linalg.inv(self.encode(path)[2]) @ k for path, k in zip(paths, K)])
+
     @torch.no_grad()
     def localize(self, paths: list[Path], K: np.ndarray, known_c2w: np.ndarray) -> tuple[np.ndarray, float]:
         """The camera-to-world pose of the last image, the query, and its best edge confidence from the images of known
         pose, which come first."""
         encoded = [self.encode(path) for path in paths]
-        input_K = np.stack([np.linalg.inv(e[2]) @ k for e, k in zip(encoded, K)])
+        input_K = self.input_intrinsics(paths, K)
         image_hw = (self.height, self.width)
         cond, poses_w2c, centre = known_map_conditioning(known_c2w, input_K, image_hw)
         tokens = torch.stack([e[0] for e in encoded])[None].to(self.device)
         images = torch.empty(1, len(encoded), 3, *image_hw, device=self.device)  # only its shape is read
-        outputs = {k: v.cpu() for k, v in self.model(images, cond.to(self.device), tokens=tokens).items()}
-        c2w, _ = solve_window(outputs, image_hw, cond, poses_w2c)
-        c2w[:, :3, 3] += centre
-        return c2w[-1], float(torch.sigmoid(outputs["rel_conf"][0, : len(known_c2w), -1]).max())
+        outputs = self.model(images, cond.to(self.device), tokens=tokens)
+        return solve_query(outputs, image_hw, cond, poses_w2c, centre, len(known_c2w))
+
+
+def solve_query(
+    outputs: dict[str, torch.Tensor],
+    image_hw: tuple[int, int],
+    cond: Conditioning,
+    poses_w2c: torch.Tensor,
+    centre: np.ndarray,
+    num_known: int,
+) -> tuple[np.ndarray, float]:
+    """The camera-to-world pose of the last image, the query, and its best edge confidence from the num_known images of
+    known pose, which come first, from the network outputs and what known_map_conditioning returned."""
+    outputs = {k: v.cpu() for k, v in outputs.items()}
+    c2w, _ = solve_window(outputs, image_hw, cond, poses_w2c)
+    c2w[:, :3, 3] += centre
+    return c2w[-1], float(torch.sigmoid(outputs["rel_conf"][0, :num_known, -1]).max())
 
 
 def perturbed(gt_c2w: np.ndarray, metres: float, degrees: float, random: np.random.Generator) -> np.ndarray:
@@ -115,6 +135,22 @@ def result_columns(map_frames: list[int], confidence: float | None, c2w: np.ndar
     return row
 
 
+def accuracy_cells(rows: list[dict]) -> list[str]:
+    """Recall at each of THRESHOLDS and the median errors."""
+    t, r = (np.array([float(row[name]) for row in rows]) for name in ("t_m", "r_deg"))
+    recalls = [f"{100 * np.mean((t < tm) & (r < rd)):.1f}%" for tm, rd in THRESHOLDS]
+    return [*recalls, f"{np.median(t):.3f}", f"{np.median(r):.2f}"]
+
+
+def write_summary(output_dir: Path, rows: list[dict], table_of: Callable[[list[dict]], str]) -> None:
+    """summary.md: a table of the covered queries' rows and one of the others'."""
+    parts = [("Covered queries", 1), ("Uncovered queries", 0)]
+    tables = [(title, [row for row in rows if int(row["covered"]) == value]) for title, value in parts]
+    text = "\n\n".join(f"## {title}\n\n{table_of(subset)}" for title, subset in tables if subset)
+    (output_dir / "summary.md").write_text(text + "\n")
+    logger.info("Results in %s\n%s", output_dir, text)
+
+
 def summary_table(rows: list[dict]) -> str:
     """Per prior and frame count, each method's recalls over all queries and its strictest one per pair."""
     pairs = sorted({row["pair"] for row in rows})
@@ -125,15 +161,10 @@ def summary_table(rows: list[dict]) -> str:
     for row in rows:
         groups.setdefault((row["prior"], row["count"], row["strategy"]), []).append(row)
 
-    def recall(subset: list[dict], threshold: tuple[float, float]) -> str:
-        hits = [float(r["t_m"]) < threshold[0] and float(r["r_deg"]) < threshold[1] for r in subset]
-        return f"{100 * np.mean(hits):.1f}%" if hits else "–"
-
     for (prior, count, strategy), subset in sorted(groups.items()):
-        cells = [prior or "–", count or "–", strategy, str(len(subset)), *(recall(subset, t) for t in THRESHOLDS)]
-        cells += [f"{np.median([float(r['t_m']) for r in subset]):.3f}"]
-        cells += [f"{np.median([float(r['r_deg']) for r in subset]):.2f}"]
-        cells += [recall([r for r in subset if r["pair"] == pair], THRESHOLDS[0]) for pair in pairs]
+        cells = [prior or "–", count or "–", strategy, str(len(subset)), *accuracy_cells(subset)]
+        by_pair = [[row for row in subset if row["pair"] == pair] for pair in pairs]
+        cells += [accuracy_cells(pair_rows)[0] if pair_rows else "–" for pair_rows in by_pair]
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
@@ -261,11 +292,7 @@ def main():
                                 record(key, picked, confidence, c2w)
             f.flush()
             logger.info("%s done", pair_path.stem)
-    parts = [("Covered queries", "1"), ("Uncovered queries", "0")]
-    tables = [(title, [row for row in rows if row["covered"] == value]) for title, value in parts]
-    table = "\n\n".join(f"## {title}\n\n{summary_table(subset)}" for title, subset in tables if subset)
-    (args.output_dir / "summary.md").write_text(table + "\n")
-    logger.info("Results in %s\n%s", args.output_dir, table)
+    write_summary(args.output_dir, rows, summary_table)
 
 
 if __name__ == "__main__":

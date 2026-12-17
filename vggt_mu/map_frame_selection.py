@@ -53,6 +53,31 @@ def pose_distances(poses_c2w: np.ndarray, pose_c2w: np.ndarray) -> tuple[np.ndar
     return distance_m, np.degrees(np.arccos(np.clip(cosines, -1, 1)))
 
 
+def combined_distance(distance_m: np.ndarray, angle_deg: np.ndarray) -> np.ndarray:
+    return distance_m + angle_deg / DEGREES_PER_METRE
+
+
+def spaced(poses_c2w: np.ndarray, ranking: np.ndarray, count: int) -> list[int]:
+    """The first frames of the ranking apart from each other, then the skipped ones if there are too few."""
+    picked: list[int] = []
+    for index in ranking:
+        if len(picked) == count:
+            return picked
+        distance_m, angle_deg = pose_distances(poses_c2w[picked], poses_c2w[index])
+        if not ((distance_m < SPACING_M) & (angle_deg < SPACING_DEG)).any():
+            picked.append(int(index))
+    return picked + [int(i) for i in ranking if i not in picked][: count - len(picked)]
+
+
+def keyframes(poses_c2w: np.ndarray, count: int) -> list[int]:
+    """count frames spread over the poses by farthest-point sampling, from the first frame."""
+    distance, picked = np.full(len(poses_c2w), np.inf), [0]
+    while len(picked) < min(count, len(poses_c2w)):
+        distance = np.minimum(distance, combined_distance(*pose_distances(poses_c2w, poses_c2w[picked[-1]])))
+        picked.append(int(np.argmax(distance)))
+    return picked
+
+
 class Selector:
     """The map, the prior and the descriptors of one query."""
 
@@ -67,7 +92,7 @@ class Selector:
     ) -> None:
         self.c2w, self.similarity, self.random = map_frames.c2w, similarity, random
         distance_m, angle_deg = pose_distances(self.c2w, prior_c2w)
-        self.pose_distance = distance_m + angle_deg / DEGREES_PER_METRE
+        self.pose_distance = combined_distance(distance_m, angle_deg)
         self.near = (distance_m < NEAR_M) & (angle_deg < NEAR_DEG)
         kept = self._shared_observations(map_frames, prior_c2w, query_K, image_size)
         self.shared_frame, self.shared_point = map_frames.observation_frame[kept], map_frames.observation_point[kept]
@@ -105,17 +130,6 @@ class Selector:
         """All frames, highest score first, ties (frames sharing no point) by pose distance to the prior."""
         return np.lexsort((self.pose_distance, -score))
 
-    def spaced(self, ranking: np.ndarray, count: int) -> list[int]:
-        """The first frames of the ranking apart from each other, then the skipped ones if there are too few."""
-        picked: list[int] = []
-        for index in ranking:
-            if len(picked) == count:
-                return picked
-            distance_m, angle_deg = pose_distances(self.c2w[picked], self.c2w[index])
-            if not ((distance_m < SPACING_M) & (angle_deg < SPACING_DEG)).any():
-                picked.append(int(index))
-        return picked + [int(i) for i in ranking if i not in picked][: count - len(picked)]
-
 
 def random_near(selector: Selector, count: int) -> list[int]:
     near = np.flatnonzero(selector.near)
@@ -129,7 +143,7 @@ def nearest(selector: Selector, count: int) -> list[int]:
 
 
 def nearest_spaced(selector: Selector, count: int) -> list[int]:
-    return selector.spaced(np.argsort(selector.pose_distance), count)
+    return spaced(selector.c2w, np.argsort(selector.pose_distance), count)
 
 
 def covisible(selector: Selector, count: int) -> list[int]:
@@ -137,7 +151,7 @@ def covisible(selector: Selector, count: int) -> list[int]:
 
 
 def covisible_spaced(selector: Selector, count: int) -> list[int]:
-    return selector.spaced(selector.ranked(selector.covisibility), count)
+    return spaced(selector.c2w, selector.ranked(selector.covisibility), count)
 
 
 def coverage(selector: Selector, count: int) -> list[int]:
@@ -166,11 +180,11 @@ def surround(selector: Selector, count: int) -> list[int]:
 
 
 def retrieval(selector: Selector, count: int) -> list[int]:
-    return selector.spaced(selector.ranked(selector.similarity), count)
+    return spaced(selector.c2w, selector.ranked(selector.similarity), count)
 
 
 def retrieval_near(selector: Selector, count: int) -> list[int]:
-    return selector.spaced(selector.ranked(np.where(selector.near, selector.similarity, -np.inf)), count)
+    return spaced(selector.c2w, selector.ranked(np.where(selector.near, selector.similarity, -np.inf)), count)
 
 
 STRATEGIES = {
