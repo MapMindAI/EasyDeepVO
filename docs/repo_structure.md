@@ -21,6 +21,7 @@ EasyDeepVO/
 │   ├── benchmark_map_features.py  CLI: queries from precomputed map features and a few more loop steps
 │   ├── sparse_global_attention.py  Training-free sparse global attention (ASAP-3R); global_attention.yaml: its options
 │   ├── benchmark_global_attention.py  CLI: sparse vs dense global attention, accuracy, latency, memory
+│   ├── analyze_attention_mass.py  CLI: share of the dense attention weight in each query's top keys and key sets
 │   ├── tests/                 pytest suite of the sparse attention (needs torch and vggt-mu; not in CI)
 │   ├── pytorch_model.py       The PyTorch model in fp32 and its known-map conditioning
 │   └── models/vggtmu.onnx     The export (git-lfs)

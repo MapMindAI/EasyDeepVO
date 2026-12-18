@@ -46,7 +46,7 @@ release [da3-v1.0](https://github.com/MapMindAI/EasyDeepVO/releases/tag/da3-v1.0
 
 | Folder | What it does | Entry point |
 | --- | --- | --- |
-| `vggt_mu/` | Metric VO with VGGT-μ: windows of N frames in onnxruntime, vggt-mu's pose solver; localization, map frame selection, precomputed map feature and sparse global attention benchmarks; ONNX export | `python vggt_mu/run_vggt_mu_onnx.py ...` |
+| `vggt_mu/` | Metric VO with VGGT-μ: windows of N frames in onnxruntime, vggt-mu's pose solver; localization, map frame selection, precomputed map feature and sparse global attention benchmarks, attention mass analysis; ONNX export | `python vggt_mu/run_vggt_mu_onnx.py ...` |
 | `vggt_rk3588/` | VGGT-μ on the RK3588 NPU: static ONNX, RKNN conversion (per-frame encoder, rest), on-board benchmarks (in progress) | `python vggt_rk3588/benchmark_npu.py ...` (on the board) |
 | `artifacts/` | `Dockerfile`: host image with the VGGT-μ env and an rknn-toolkit2 env (CI: `docker.yml`) | `docker build -f artifacts/Dockerfile .` |
 | `common/` | Shared helpers: `geometry.py` (pose alignment, map-frame covariances), `logging_utils.py` | imported |

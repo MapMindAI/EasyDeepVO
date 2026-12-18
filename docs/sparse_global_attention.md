@@ -40,6 +40,14 @@ Recommended settings (VO accuracy within the noise of dense; 32 frames at 256x25
 | RK3588, localization at 7 images | `key_budget` 0.5, `top_key_ratio` 0, `sparse_steps` 6 | 1.15x, encoder excluded |
 | Under 16 frames on the GPU | `dense` | |
 
+## Where the attention mass is
+
+`analyze_attention_mass.py` measures ASAP-3R's Observation 1 on VGGT-μ: the share of each query's dense softmax weight
+that a key set holds. At 25%, each query's own top keys hold 85–88% of it (the paper: 73–98%), our selection 79–80% and
+a fixed 2x2 grid 30%. Heads 0, 1 and 3 are concentrated (top 25%: 98–100%), head 2 puts half its weight on the first
+frame, and heads 4 and 5 are diffuse (62–75%): the sparse attention loses most there. The top keys hold more in later
+loop steps and slightly more with more frames.
+
 ## Decisions
 
 - **Budget.** It counts patch keys only. The special tokens are always kept, with their own weight, on top of it, as in
@@ -83,4 +91,5 @@ python vggt_mu/benchmark_global_attention.py --stages filter_clusters clusters k
     --frames 8 32 --sizes 256x256 --output-dir output/vggt_mu_global_attention_ablation
 python vggt_mu/benchmark_map_selection.py --strategies nearest_spaced --counts 5 15 \
     --global-attention <config.yaml> --output-dir output/<new folder>
+python vggt_mu/analyze_attention_mass.py --size 256x256 --output-dir output/vggt_mu_attention_mass/256x256
 ```
