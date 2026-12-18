@@ -35,10 +35,12 @@ script-relative imports, so the script's folder must be the one on `sys.path`, w
 
 ```bash
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q common/tests   # from repo root, numpy only; CI runs it on PRs
+# sparse global attention: torch and vggt-mu; add https://github.com/ry-lu/asap3r and triton to compare with its code
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q vggt_mu/tests
 ```
 
 `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` avoids crashes from unrelated globally installed pytest plugins (for example
-ROS `launch_testing`). `vggt_mu/` has no automated tests: check it by running the scripts.
+ROS `launch_testing`). The rest of `vggt_mu/` has no automated tests: check it by running the scripts.
 
 ## Style
 

@@ -22,6 +22,15 @@ def project_to_rotation(matrix: np.ndarray) -> np.ndarray:
     return u @ np.diag([1, 1, np.linalg.det(u @ vt)]) @ vt
 
 
+def fit_similarity(source: np.ndarray, target: np.ndarray) -> tuple[float, np.ndarray, np.ndarray]:
+    """scale, rotation, offset minimizing |target - (scale * rotation @ source + offset)| over (N, 3) points (Umeyama)."""
+    source_centre, target_centre = source.mean(0), target.mean(0)
+    source_offsets = source - source_centre
+    rotation = project_to_rotation((target - target_centre).T @ source_offsets)
+    scale = float(((target - target_centre) * (source_offsets @ rotation.T)).sum() / (source_offsets**2).sum())
+    return scale, rotation, target_centre - scale * rotation @ source_centre
+
+
 def align_to_map(
     predicted_c2w: np.ndarray, map_c2w: np.ndarray, is_map: np.ndarray
 ) -> tuple[np.ndarray, float | None, float]:

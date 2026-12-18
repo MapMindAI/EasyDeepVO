@@ -101,6 +101,19 @@ cache rebuilt for every query costs more than the full model, so the split only 
 `localization_query_accuracy.py`; the default output name then ends in `_s<steps>`. `make_reference.py` uses the
 12-step ONNX, so `compare_poses.py` holds only at the default.
 
+## Sparse global attention
+
+`--coverage-key-budget 0.5 --coverage-steps 6` (full, rest and conditioned-rest parts) lets the first 6 loop steps
+attend to the special tokens and an even half of the patches instead of to all tokens; the name then ends in
+`_coverage50x6`. The outputs are approximate. The localization rest at N = 7, 256x224 takes 1050 instead of 1205 ms;
+the VO rest at N = 5, 144x256 gains 3–5%, within the noise.
+
+The full sparse attention (clusters, top keys, filter) runs as one layer split between the NPU and numpy:
+`export_sparse_attention.py` exports its NPU parts (`dense`, `qkv`, `attend`) with a PyTorch reference, and
+`benchmark_sparse_attention_npu.py` times the layer on the board and checks it. It beats the dense layer only for large
+images and few clusters (1.2–1.8x per layer from 352x384 with 8 clusters; slower at 224x256 at any cluster count), but those settings lose most of the localization accuracy.
+Details and dead ends: [docs/sparse_global_attention.md](../docs/sparse_global_attention.md#rk3588).
+
 ## Without Docker
 
 Export in the vggt-mu environment (`PYTHONPATH=$PWD/vggt-mu/src`); convert in an rknn-toolkit2 environment

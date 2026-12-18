@@ -19,6 +19,10 @@ EasyDeepVO/
 │   ├── map_frame_selection.py Strategies that pick a query's map frames from a rough pose prior
 │   ├── benchmark_map_selection.py  CLI: the same queries with each strategy's map frames, full PyTorch model
 │   ├── benchmark_map_features.py  CLI: queries from precomputed map features and a few more loop steps
+│   ├── sparse_global_attention.py  Training-free sparse global attention (ASAP-3R); global_attention.yaml: its options
+│   ├── benchmark_global_attention.py  CLI: sparse vs dense global attention, accuracy, latency, memory
+│   ├── analyze_attention_mass.py  CLI: share of the dense attention weight in each query's top keys and key sets
+│   ├── tests/                 pytest suite of the sparse attention (needs torch and vggt-mu; not in CI)
 │   ├── pytorch_model.py       The PyTorch model in fp32 and its known-map conditioning
 │   └── models/vggtmu.onnx     The export (git-lfs)
 │
@@ -32,10 +36,12 @@ EasyDeepVO/
 │   ├── benchmark_split_npu.py CLI (board): the split models' times (per frame, rest, pipelined) and error
 │   ├── benchmark_query_npu.py CLI (board): the map-cache split's times (cache, query, per query)
 │   ├── localization_query_accuracy.py  CLI: VGGTMu.query vs the full model on the localization benchmark
+│   ├── export_sparse_attention.py  CLI: one global attention layer's NPU parts (dense, q/k/v, sparse attend) as ONNX, with a reference
+│   ├── benchmark_sparse_attention_npu.py  CLI (board): their times, and the whole sparse layer with its numpy steps
 │   └── compare_poses.py       CLI: solved poses from the NPU outputs vs the reference
 │
 └── common/                    Shared helpers, imported as common.* (repo root on sys.path)
-    ├── geometry.py            Rotation projection, similarity alignment to the map, map-frame covariances
+    ├── geometry.py            Rotation projection, similarity fits, alignment to the map, map-frame covariances
     ├── logging_utils.py       Coloured logging helpers
     └── tests/test_geometry.py pytest suite (CI: .github/workflows/common-tests.yml)
 ```
