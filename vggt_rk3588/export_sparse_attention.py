@@ -5,13 +5,20 @@ with the weights of VGGT-μ's global block:
 - dense: the layer, normalized tokens (1, N, C) to output (1, N, C), every query attending to all N keys.
 - coverage: the layer with all queries attending to the special tokens and coverage keys. Constant indices, so no
   clustering and no top keys.
+- qkv: the layer's q, k and v projections, each (1, N, heads * head_dim), before q_norm and k_norm: on the NPU, these
+  per-head LayerNorms at the end of a graph, and slices of one joint projection, hang it until its 6 s timeout.
 - scores: k-means' assignment scores, and each cluster's scores of all keys, as two matrix products.
-- attend: the clusters' attention to the keys and values gathered for them, (1, heads * G, n, head_dim) queries and
-  (1, heads * G, K, head_dim) keys, q with the attention scale folded in. All G clusters have the same n = ceil(N / G)
-  queries, as shapes must be fixed.
+- attend: the clusters' attention to the keys gathered for them, then the output projection. Shapes must be fixed, so
+  each cluster's queries are cut into groups of n = ceil(N / G), 2 G groups in all (always enough), each with its
+  cluster's K keys: (1, groups * heads * n, head_dim) queries, (1, groups * heads * K, head_dim) keys and values, and
+  (1, groups * heads, K) log(beta) biases. The bias enters as one more channel, 1 in q, as
+  export_static_onnx.coverage_attention. The output's rows are (query of the group, group).
 - whole: all of it in one graph, from scaled q, k and v (1, heads, N, head_dim): k-means, TopK, gathers, attention.
 Every model is checked in onnxruntime against PyTorch. Writes <output-dir>/<part>_n<N>...onnx, and .npz with
-its inputs and outputs, and the CPU steps' sizes, for benchmark_sparse_attention_npu.py.
+its inputs and outputs, for benchmark_sparse_attention_npu.py; the attend one also holds what the CPU steps need and the
+output of the whole sparse layer, sparse_global_attention.SparseGlobalAttention with the filter, on the same input.
+The layer input x is random, or with --sequence the global attention's input at the first loop step on real frames:
+random keys score almost alike, so fp16 rounding flips many of the top keys and inflates the sparse layer's error.
 """
 
 import argparse
@@ -29,15 +36,19 @@ from torch.nn.functional import scaled_dot_product_attention
 repo_root = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(repo_root), str(repo_root / "vggt_mu")]
 from common.logging_utils import configure_logging, get_logger  # noqa: E402
+from benchmark_global_attention import Sequence  # noqa: E402
 from export_static_onnx import coverage_attention  # noqa: E402
 from pytorch_model import load_model  # noqa: E402
 from sparse_global_attention import (  # noqa: E402
+    GlobalAttentionConfig,
     KeySplit,
+    SparseGlobalAttention,
     TokenLayout,
     assign_to_nearest,
     initial_query_ids,
     split_keys,
 )
+from vggtmu import VGGTMu  # noqa: E402
 from vggtmu.layers import Attention  # noqa: E402
 
 logger = get_logger(__name__)
@@ -50,6 +61,26 @@ def project(attention: Attention, out: torch.Tensor) -> torch.Tensor:
     return attention.proj(out.transpose(1, 2).reshape(1, -1, HEADS * HEAD_DIM))
 
 
+class QKV(torch.nn.Module):
+    def __init__(self, attention: Attention) -> None:
+        super().__init__()
+        dim = HEADS * HEAD_DIM
+        weights = attention.qkv.weight.detach().split(dim)
+        biases = (attention.qkv.bias * attention.qkv.bias_mask).detach().split(dim)
+        self.projections = torch.nn.ModuleList(torch.nn.Linear(dim, dim) for _ in range(3))
+        for projection, weight, bias in zip(self.projections, weights, biases):
+            projection.weight.data, projection.bias.data = weight, bias
+        self.requires_grad_(False)
+
+    def forward(self, x):
+        return tuple(projection(x) for projection in self.projections)
+
+
+def group_shape(num_tokens: int, num_clusters: int) -> tuple[int, int]:
+    """The number of query groups and their size: a cluster of s queries takes ceil(s / size) <= s / size + 1 groups."""
+    return 2 * num_clusters, -(-num_tokens // num_clusters)
+
+
 class Attend(torch.nn.Module):
     """With the output projection: the attention fusion of rknn-toolkit2 2.5.0 crashes on an attention that ends the
     graph."""
@@ -58,7 +89,8 @@ class Attend(torch.nn.Module):
         super().__init__()
         self.attention = attention
 
-    def forward(self, q, k, v):
+    def forward(self, q, k, v, bias):
+        q, k = torch.cat([q, torch.ones_like(q[..., :1])], dim=-1), torch.cat([k, bias[..., None]], dim=-1)
         return project(self.attention, scaled_dot_product_attention(q, k, v, scale=1.0))
 
 
@@ -115,14 +147,16 @@ class FlatInputs(torch.nn.Module):
 
 
 def build(
-    attention: Attention, part: str, split: KeySplit, num_tokens: int, num_clusters: int
+    attention: Attention, part: str, split: KeySplit, layer_input: torch.Tensor, num_clusters: int
 ) -> tuple[Callable, dict, str]:
     """The model, its example inputs by name and its name's suffix."""
-    num_keys = split.num_top + len(split.shared_ids)
+    num_tokens, num_keys = layer_input.shape[1], split.num_top + len(split.shared_ids)
     qkv = {name: torch.randn(1, HEADS, num_tokens, HEAD_DIM) for name in "qkv"}
-    x = {"x": torch.randn(1, num_tokens, HEADS * HEAD_DIM)}
+    x = {"x": layer_input}
     if part == "dense":
         return attention, x, ""
+    if part == "qkv":
+        return QKV(attention), x, ""
     if part == "coverage":
         return coverage_attention(attention, [split]), x, f"_k{num_keys}"
     if part == "scores":
@@ -135,23 +169,63 @@ def build(
         return Scores(), inputs, f"_g{num_clusters}"
     suffix = f"_g{num_clusters}_k{num_keys}"
     if part == "attend":
-        sizes = {"q": -(-num_tokens // num_clusters), "k": num_keys, "v": num_keys}
-        return (
-            Attend(attention),
-            {n: torch.randn(1, HEADS * num_clusters, size, HEAD_DIM) for n, size in sizes.items()},
-            suffix,
-        )
+        num_groups, group_size = group_shape(num_tokens, num_clusters)
+        shapes = {
+            "q": (group_size, HEAD_DIM),
+            "k": (num_keys, HEAD_DIM),
+            "v": (num_keys, HEAD_DIM),
+            "bias": (num_keys,),
+        }
+        return Attend(attention), {n: torch.randn(1, num_groups * HEADS, *shape) for n, shape in shapes.items()}, suffix
     return Whole(split, num_tokens, num_clusters, iterations=2), qkv, suffix
+
+
+@torch.no_grad()
+def global_layer_input(model: VGGTMu, folder: Path, frames: int, width: int, height: int) -> torch.Tensor:
+    """The global attention's input at the first loop step, for the sequence's first frames (every 2nd one)."""
+    images = Sequence(folder, 2, width, height).images[:frames]
+    inputs = []
+    hook = model.global_block.attn.register_forward_pre_hook(lambda _module, args: inputs.append(args[0]))
+    model(images[None])
+    hook.remove()
+    return inputs[0]
+
+
+@torch.no_grad()
+def sparse_layer_reference(
+    attention: Attention, layout: TokenLayout, split: KeySplit, layer_input: torch.Tensor, config: GlobalAttentionConfig
+) -> dict[str, np.ndarray]:
+    """What the CPU steps between the qkv and attend models need, and the sparse and dense layers' outputs."""
+    sparse = SparseGlobalAttention(attention, layout.num_special, config)
+    sparse.grid = (layout.rows, layout.columns)
+    num_tokens = layer_input.shape[1]
+    sizes = [config.num_clusters, split.num_top, split.num_tail, config.kmeans_iterations]
+    arrays = {
+        "x": layer_input,
+        "sparse": sparse(layer_input),
+        "dense": attention(layer_input),
+        "initial_ids": initial_query_ids(num_tokens, config.num_clusters, config.seed, torch.device("cpu")),
+        "candidate_ids": split.candidate_ids,
+        "shared_ids": split.shared_ids,
+        "is_coverage": split.is_coverage,
+        "sizes": torch.tensor(sizes + list(group_shape(num_tokens, config.num_clusters))),
+        "norms": torch.stack(
+            [attention.q_norm.weight, attention.q_norm.bias, attention.k_norm.weight, attention.k_norm.bias]
+        ),
+        "norm_epsilon": torch.tensor(attention.q_norm.eps),
+    }
+    return {f"layer/{name}": value.numpy() for name, value in arrays.items()}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--parts", nargs="+", default=["dense", "coverage", "scores", "attend", "whole"])
+    parser.add_argument("--parts", nargs="+", default=["dense", "qkv", "attend"])
     parser.add_argument("--frames", type=int, default=7)
     parser.add_argument("--height", type=int, default=256)
     parser.add_argument("--width", type=int, default=224)
     parser.add_argument("--key-budget", type=float, default=0.25)
     parser.add_argument("--num-clusters", type=int, default=16)
+    parser.add_argument("--sequence", type=Path, help="A VO sequence (benchmark_global_attention.py) for real inputs")
     parser.add_argument("--output-dir", type=Path, default=Path("output/vggt_rk3588/sparse_attention"))
     args = parser.parse_args()
 
@@ -160,11 +234,15 @@ def main():
     layout = TokenLayout(args.frames, model.num_special, args.height // 16, args.width // 16)
     num_tokens = args.frames * (layout.num_special + layout.rows * layout.columns)
     args.output_dir.mkdir(parents=True, exist_ok=True)
+    if args.sequence:
+        layer_input = global_layer_input(model, args.sequence, args.frames, args.width, args.height)
+    else:
+        layer_input = torch.randn(1, num_tokens, HEADS * HEAD_DIM, generator=torch.Generator().manual_seed(0))
     for part in args.parts:
         torch.manual_seed(0)
         top_key_ratio = 0.0 if part == "coverage" else 0.5
         split = split_keys(layout, args.key_budget, top_key_ratio, 0, torch.device("cpu"))
-        model, inputs, suffix = build(attention, part, split, num_tokens, args.num_clusters)
+        model, inputs, suffix = build(attention, part, split, layer_input, args.num_clusters)
         model = FlatInputs(model, [value.shape for value in inputs.values()])
         inputs = {name: value.reshape(1, -1, value.shape[-1]) for name, value in inputs.items()}
         path = args.output_dir / f"{part}_n{num_tokens}{suffix}.onnx"
@@ -187,8 +265,10 @@ def main():
         arrays = {f"input/{name}": value.numpy() for name, value in inputs.items()}
         arrays |= {f"output/{index}": value.numpy() for index, value in enumerate(expected)}
         if part == "attend":
-            num_keys = split.num_top + len(split.shared_ids)
-            arrays["cpu_steps"] = np.array([num_tokens, args.num_clusters, num_keys, split.num_top])
+            config = GlobalAttentionConfig(
+                mode="sparse", key_budget=args.key_budget, num_clusters=args.num_clusters, filter_missed_top_keys=True
+            )
+            arrays |= sparse_layer_reference(attention, layout, split, layer_input, config)
         np.savez(path.with_suffix(".npz"), **arrays)
         operators = sorted({node.op_type for node in simplified.graph.node})
         logger.info("%s: max difference %.1e of the range, operators %s", path.name, error, " ".join(operators))

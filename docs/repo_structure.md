@@ -36,8 +36,8 @@ EasyDeepVO/
 │   ├── benchmark_split_npu.py CLI (board): the split models' times (per frame, rest, pipelined) and error
 │   ├── benchmark_query_npu.py CLI (board): the map-cache split's times (cache, query, per query)
 │   ├── localization_query_accuracy.py  CLI: VGGTMu.query vs the full model on the localization benchmark
-│   ├── export_sparse_attention.py  CLI: one global attention layer, dense and sparse, as small ONNX models
-│   ├── benchmark_sparse_attention_npu.py  CLI (board): their times, and the CPU steps between them
+│   ├── export_sparse_attention.py  CLI: one global attention layer's NPU parts (dense, q/k/v, sparse attend) as ONNX, with a reference
+│   ├── benchmark_sparse_attention_npu.py  CLI (board): their times, and the whole sparse layer with its numpy steps
 │   └── compare_poses.py       CLI: solved poses from the NPU outputs vs the reference
 │
 └── common/                    Shared helpers, imported as common.* (repo root on sys.path)

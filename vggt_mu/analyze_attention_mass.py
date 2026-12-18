@@ -11,7 +11,8 @@ Key sets, at a key budget b, a fraction of all N tokens:
 Mass is the dense weight on the keys, without the log(beta) of coverage weighting.
 
 Runs dense VGGT-μ (PyTorch fp32) on --windows windows of N consecutive frames per sequence and averages over the
-queries, windows and sequences, for each loop step and head. Writes <output-dir>/attention_mass.csv and summary.md.
+queries, windows and sequences, for each loop step and head; sequences shorter than N are skipped. Writes
+<output-dir>/attention_mass.csv and summary.md.
 """
 
 import argparse
@@ -58,7 +59,7 @@ logger = get_logger(__name__)
 ORACLE_BUDGETS = (0.05, 0.1, 0.25, 0.5)
 COVERAGE_BUDGETS = (0.25, 0.5)
 SELECTED_BUDGETS = (0.05, 0.1, 0.25)
-QUERY_CHUNK = 256  # queries whose (heads, chunk, N) weights are held at once
+WEIGHTS_PER_CHUNK = 2**24  # (heads, queries, N) attention weights held at once
 
 
 def key_sets(
@@ -98,8 +99,9 @@ def attention_mass(q: torch.Tensor, k: torch.Tensor, layout: TokenLayout, loop_s
     frame = torch.arange(num_tokens, device=q.device) // tokens_per_frame
     oracle_counts = {f"oracle {100 * b:g}%": max(1, round(b * num_tokens)) for b in ORACLE_BUDGETS}
     sums = defaultdict(lambda: q.new_zeros(heads))
-    for start in range(0, num_tokens, QUERY_CHUNK):
-        query_ids = torch.arange(start, min(start + QUERY_CHUNK, num_tokens), device=q.device)
+    chunk = max(1, WEIGHTS_PER_CHUNK // (heads * num_tokens))
+    for start in range(0, num_tokens, chunk):
+        query_ids = torch.arange(start, min(start + chunk, num_tokens), device=q.device)
         weights = (q[:, query_ids] @ k.transpose(1, 2) / dim**0.5).softmax(-1)  # (heads, chunk, N)
         cumulative = weights.sort(-1, descending=True).values.cumsum(-1)
         for name, count in oracle_counts.items():
@@ -153,7 +155,10 @@ def main():
     rows = []
     for num_frames in args.frames:
         windows = []  # as many per sequence, so that every sequence weighs the same
-        for sequence_tokens in tokens:
+        for folder, sequence_tokens in zip(folders, tokens):
+            if len(sequence_tokens) < num_frames:
+                logger.info("%s: %d frames, skipped at %d", folder.name, len(sequence_tokens), num_frames)
+                continue
             starts = np.linspace(0, len(sequence_tokens) - num_frames, args.windows).round().astype(int)
             windows += [measure(model, sequence_tokens[s : s + num_frames], height, width, device) for s in starts]
         for step, masses in enumerate(windows[0]):
