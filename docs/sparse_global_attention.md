@@ -75,25 +75,28 @@ Coverage-only attention has constant indices, so it stays one fused attention op
 `export_static_onnx.py --coverage-key-budget 0.5 --coverage-steps 6` exports it.
 
 The full operator runs split, per loop step: the NPU projects q, k and v; numpy normalizes them, runs k-means, picks
-each cluster's top keys, applies the filter and gathers; the NPU attends and projects the output. Shapes must be fixed,
-so each cluster's queries are cut into groups of ceil(N / G), 2 G groups in all, each with its cluster's keys. The
-result is the PyTorch operator's up to fp16: on real frames the NPU's sparse layer is 3.5–7% off PyTorch's (norm of
-the difference), its dense layer 3.3–5.4%.
+each cluster's top keys and applies the filter. The attention then runs either in numpy on the CPU, cluster by
+cluster, or on the NPU. The NPU needs fixed shapes, so each cluster's queries are cut into groups of ceil(N / G),
+2 G groups in all, each carrying its cluster's keys; moving those copies makes it the slower of the two. On real
+frames the layer is 0.2–2.5% off PyTorch's with the attention on the CPU, 3.5–7% on the NPU (norm of the difference;
+the NPU's dense layer: 3.3–5.4%).
 
-One global attention layer, 6 images (5 map images and the query), 10% budget with the filter, median of 3 runs:
+One global attention layer, 6 images (5 map images and the query), 10% budget with the filter, attention on the CPU
+(numpy on the four Cortex-A76 cores), against the dense layer on the NPU (ms):
 
 | Image (W×H), tokens | Dense | 8 clusters | 16 | 32 | 64 | 128 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 224×256, 1446 | 56 ms | 112 | 148 | 191 | 302 | 1222 |
-| 288×320, 2262 | 142 ms | 157 | 219 | 290 | 422 | 1604 |
-| 352×384, 3270 | 282 ms | 234 | 336 | 550 | 618 | 2194 |
-| 448×512, 5478 | 936 ms | 527 | 592 | 711 | 1048 | 3425 |
+| 224×256, 1446 | 56 | 73 | 79 | 105 | 134 | 161 |
+| 288×320, 2262 | 142 | 126 | 136 | 156 | 198 | 293 |
+| 352×384, 3270 | 282 | 219 | 222 | 249 | 305 | 442 |
+| 448×512, 5478 | 936 | 440 | 425 | 474 | 594 | 781 |
 
-Sparse is faster only where dense attention is large and the clusters few: every group carries its cluster's keys, so
-the NPU's input grows with 2 G × K, and moving it dominates. Global attention is 69% of the localization model's time
-at 224×256 and 87% at 448×512 (encoder excluded), so a faster layer carries through almost fully. But the settings that are
-faster lose most of the localization accuracy (8 clusters: 5–6% within 0.25 m / 2°, dense 45–61%), so dense at
-224×256 stays best: [wiki](https://github.com/MapMindAI/EasyDeepVO/wiki/Benchmark---VGGT-mu-Sparse-Attention-on-RK3588).
+With the attention on the NPU: 112–1222 ms at 224×256, 508–3380 at 448×512. At 224×256 the steps around the
+attention (q, k, v projection 21 ms, norms 7, output projection 6) already cost most of the dense layer. Global
+attention is 69% of the localization model's time at 224×256 and 87% at 448×512 (encoder excluded), so a faster layer
+carries through almost fully. But the settings that are faster lose most of the localization accuracy (8 clusters:
+5–6% within 0.25 m / 2°, dense 45–61%), so dense at 224×256 stays best:
+[wiki](https://github.com/MapMindAI/EasyDeepVO/wiki/Benchmark---VGGT-mu-Sparse-Attention-on-RK3588).
 
 Dead ends:
 
@@ -101,6 +104,7 @@ Dead ends:
 | --- | --- |
 | k-means, TopK and gathers in one fixed-shape graph | 571 ms per layer at 7 frames of 256×224 (dense: about 80 ms), wrong outputs |
 | Gathering keys and values on the NPU (Gather on row ids) | Correct, but slower: the attention with the gather alone takes 1,058 ms at 448×512 and 64 clusters, the whole layer with a numpy gather 1,048 |
+| One key set per loop step for all queries (top candidates for any cluster, plus coverage keys), one plain attention on the NPU | At 224×256 the layer only ties dense (56.5 vs 56.4 ms at 318 keys) and localization falls to 4–45% (dense 60.8%) |
 | q and k LayerNorm at the end of a graph, or slices of one joint q, k, v projection | The NPU hangs until its 6 s timeout |
 | Dynamic cluster sizes | Not possible: RKNN shapes are fixed |
 
@@ -108,7 +112,8 @@ Dead ends:
 python vggt_rk3588/export_sparse_attention.py --frames 6 --width 448 --height 512 --key-budget 0.1 --num-clusters 16 \
     --parts dense qkv attend --sequence data/vggt_mu_front_640x544/<sequence> --output-dir output/vggt_rk3588/sparse_attention
 python vggt_rk3588/convert_rknn.py output/vggt_rk3588/sparse_attention/<model>.onnx  # each model
-python vggt_rk3588/benchmark_sparse_attention_npu.py <dir>/dense_*_fp16.rknn <dir>/attend_*_fp16.rknn  # on the board
+OPENBLAS_NUM_THREADS=4 taskset -c 4-7 python vggt_rk3588/benchmark_sparse_attention_npu.py <dir>/dense_*_fp16.rknn \
+    <dir>/attend_*_fp16.rknn  # on the board
 ```
 
 ## Reproduce

@@ -110,9 +110,10 @@ the VO rest at N = 5, 144x256 gains 3–5%, within the noise.
 
 The full sparse attention (clusters, top keys, filter) runs as one layer split between the NPU and numpy:
 `export_sparse_attention.py` exports its NPU parts (`dense`, `qkv`, `attend`) with a PyTorch reference, and
-`benchmark_sparse_attention_npu.py` times the layer on the board and checks it. It beats the dense layer only for large
-images and few clusters (1.2–1.8x per layer from 352x384 with 8 clusters; slower at 224x256 at any cluster count), but those settings lose most of the localization accuracy.
-Details and dead ends: [docs/sparse_global_attention.md](../docs/sparse_global_attention.md#rk3588).
+`benchmark_sparse_attention_npu.py` times the layer on the board, with the attention once on the NPU and once in numpy,
+and checks it. The numpy attention is the faster: 1.1–2.2x the dense layer from 288x320 with 8 to 32 clusters, slower
+at 224x256 at any cluster count; but those settings lose most of the localization accuracy. Details and dead ends:
+[docs/sparse_global_attention.md](../docs/sparse_global_attention.md#rk3588).
 
 ## Without Docker
 

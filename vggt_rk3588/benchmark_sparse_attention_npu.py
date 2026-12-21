@@ -2,9 +2,10 @@
 
 Runs on the board with rknn-toolkit-lite2 and numpy only. Each <name>_fp16.rknn runs on its <name>.npz inputs; the error
 is the largest output difference over the output's range, the norm error that of norm_error. For an attend model, the
-whole sparse layer also runs on the npz's layer input: the qkv model next to it on the NPU, the q and k norms, k-means,
-top keys, the filter and the gathers in numpy, the attend model on the NPU, the rows put back in order. Its norm error
-is against vggt_mu's sparse layer in PyTorch.
+whole sparse layer also runs on the npz's layer input, twice: the qkv model next to it on the NPU, then the q and k
+norms, k-means, top keys and the filter in numpy; then either the attend model on the NPU, on fixed-shape query groups,
+or the attention and the output projection in numpy, cluster by cluster. Its norm error is against vggt_mu's sparse
+layer in PyTorch. Pin numpy to the big cores for the CPU timing: taskset -c 4-7, OPENBLAS_NUM_THREADS=4.
 """
 
 import argparse
@@ -86,47 +87,40 @@ def layer_norm(x: np.ndarray, weight: np.ndarray, bias: np.ndarray, epsilon: flo
     return (normalized * weight + bias).reshape(1, -1, HEADS * HEAD_DIM)
 
 
-def sparse_layer(
-    run_qkv: Callable, run_attend: Callable, layer: dict[str, np.ndarray], times: dict[str, list[float]]
-) -> np.ndarray:
-    """vggt_mu.sparse_global_attention.SparseGlobalAttention with the filter, at loop step 0: (1, N, C) -> (N, C)."""
-    num_clusters, num_top, num_tail, iterations, num_groups, group_size = (int(n) for n in layer["layer/sizes"])
+def softmax(scores: np.ndarray) -> np.ndarray:
+    scores = np.exp(scores - scores.max(-1, keepdims=True))
+    return scores / scores.sum(-1, keepdims=True)
+
+
+def select_keys(q: np.ndarray, k: np.ndarray, layer: dict[str, np.ndarray]) -> tuple[np.ndarray, ...]:
+    """k-means on the (N, C) queries, then each cluster's top keys and the filtered coverage bias: the (N,) assignment,
+    (G,) cluster sizes and (heads, G, K) key ids and bias."""
+    num_clusters, num_top, num_tail, iterations = (int(n) for n in layer["layer/sizes"][:4])
     candidate_ids, shared_ids, is_coverage = (
         layer[f"layer/{n}"] for n in ("candidate_ids", "shared_ids", "is_coverage")
     )
-    clock = [time.perf_counter()]
-
-    def lap(name):
-        clock.append(time.perf_counter())
-        times[name].append(1000 * (clock[-1] - clock[-2]))
-
-    q, k, v = run_qkv([layer["layer/x"]])  # (1, N, heads * head_dim) projections
-    num_tokens = q.shape[1]
-    lap("qkv (NPU)")
-    q_weight, q_bias, k_weight, k_bias = layer["layer/norms"]
-    q = layer_norm(q, q_weight, q_bias, layer["layer/norm_epsilon"]) * HEAD_DIM**-0.5
-    k = layer_norm(k, k_weight, k_bias, layer["layer/norm_epsilon"])
-    lap("q and k norms")
-    points = q[0]  # each token's queries of all heads
-    centroids = points[layer["layer/initial_ids"]]
+    centroids = q[layer["layer/initial_ids"]]
     for _ in range(iterations):
-        means, sizes = cluster_means(points, nearest(points, centroids), num_clusters)
+        means, sizes = cluster_means(q, nearest(q, centroids), num_clusters)
         centroids = np.where(sizes[:, None] > 0, means, centroids)
-    assignment = nearest(points, centroids)
-    means, sizes = cluster_means(points, assignment, num_clusters)
-    lap("k-means")
+    assignment = nearest(q, centroids)
+    means, sizes = cluster_means(q, assignment, num_clusters)
     head_centroids = means.reshape(num_clusters, HEADS, HEAD_DIM).transpose(1, 0, 2)
-    scores = head_centroids @ k[0].reshape(num_tokens, HEADS, HEAD_DIM).transpose(1, 2, 0)  # (heads, G, N)
+    scores = head_centroids @ k.reshape(-1, HEADS, HEAD_DIM).transpose(1, 2, 0)  # (heads, G, N)
     candidate_scores = scores[..., candidate_ids]
     top = np.argpartition(candidate_scores, -num_top, axis=-1)[..., -num_top:]
     lowest_top = np.take_along_axis(candidate_scores, top, -1).min(-1, keepdims=True)
     is_missed = is_coverage & (scores[..., shared_ids] > lowest_top)
     is_weighted = is_coverage & ~is_missed
     beta = (num_tail - is_missed.sum(-1, keepdims=True)) / np.maximum(is_weighted.sum(-1, keepdims=True), 1)
-    shared_bias = is_weighted * np.log(np.maximum(beta, 1))
+    shared_bias = (is_weighted * np.log(np.maximum(beta, 1))).astype(np.float32)
     key_ids = np.concatenate([candidate_ids[top], np.broadcast_to(shared_ids, (*top.shape[:2], len(shared_ids)))], -1)
-    key_bias = np.concatenate([np.zeros_like(top, dtype=np.float16), shared_bias.astype(np.float16)], -1)
-    lap("top keys, filter")
+    return assignment, sizes, key_ids, np.concatenate([np.zeros(top.shape, np.float32), shared_bias], -1)
+
+
+def npu_attention(run_attend: Callable, q, k, v, assignment, sizes, key_ids, key_bias, layer) -> np.ndarray:
+    """The attend model on fixed-shape query groups: (N, C) inputs -> (N, C) projected outputs."""
+    num_groups, group_size = (int(n) for n in layer["layer/sizes"][4:])
     order = np.argsort(assignment, kind="stable")
     starts = np.concatenate([[0], np.cumsum(sizes)])
     group_clusters = np.zeros(num_groups, dtype=np.int64)
@@ -142,36 +136,76 @@ def sparse_layer(
     heads = np.arange(HEADS)[None, :, None]  # rows of the (N * heads, head_dim) views below
     query_rows = group_queries[:, None] * HEADS + heads  # (groups, heads, n)
     key_rows = key_ids[:, group_clusters].transpose(1, 0, 2) * HEADS + heads  # (groups, heads, K)
-    q_rows, k_rows, v_rows = (output.reshape(-1, HEAD_DIM).astype(np.float16) for output in (q, k, v))
+    q_rows, k_rows, v_rows = (x.reshape(-1, HEAD_DIM).astype(np.float16) for x in (q, k, v))
     inputs = [np.take(q_rows, query_rows.ravel(), axis=0)[None]]
     inputs += [np.take(rows, key_rows.ravel(), axis=0)[None] for rows in (k_rows, v_rows)]
-    inputs.append(
-        np.ascontiguousarray(key_bias[:, group_clusters].transpose(1, 0, 2)).reshape(1, -1, key_ids.shape[-1])
-    )
-    lap("gather")
+    bias = key_bias[:, group_clusters].astype(np.float16).transpose(1, 0, 2)
+    inputs.append(np.ascontiguousarray(bias).reshape(1, -1, key_ids.shape[-1]))
     out = run_attend(inputs)[0].reshape(group_size, num_groups, -1)
-    lap("attend (NPU)")
-    result = np.empty((num_tokens, out.shape[-1]), np.float32)
+    result = np.empty((len(q), out.shape[-1]), np.float32)
     result[group_queries[:num_used].reshape(-1)] = out.transpose(1, 0, 2)[:num_used].reshape(-1, out.shape[-1])
-    lap("reorder")
+    return result
+
+
+def cpu_attention(q, k, v, assignment, sizes, key_ids, key_bias, layer) -> np.ndarray:
+    """Each cluster's queries, whatever their number, against its keys, then the output projection: (N, C) -> (N, C)."""
+    qh, kh, vh = (x.reshape(-1, HEADS, HEAD_DIM).transpose(1, 0, 2) for x in (q, k, v))  # (heads, N, head_dim)
+    out = np.empty_like(qh)
+    heads = np.arange(HEADS)[:, None]
+    for cluster in np.flatnonzero(sizes):
+        members = np.flatnonzero(assignment == cluster)
+        ids = key_ids[:, cluster]
+        scores = qh[:, members] @ kh[heads, ids].transpose(0, 2, 1) + key_bias[:, cluster, None]
+        out[:, members] = softmax(scores) @ vh[heads, ids]
+    out = out.transpose(1, 0, 2).reshape(len(q), HEADS * HEAD_DIM)
+    return out @ layer["layer/projection_weight"] + layer["layer/projection_bias"]
+
+
+def sparse_layer(
+    run_qkv: Callable, run_attend: Callable | None, layer: dict[str, np.ndarray], times: dict[str, list[float]]
+) -> np.ndarray:
+    """vggt_mu.sparse_global_attention.SparseGlobalAttention with the filter, at loop step 0: (1, N, C) -> (N, C).
+    The attention runs on the NPU with run_attend, else in numpy."""
+    clock = [time.perf_counter()]
+
+    def lap(name):
+        clock.append(time.perf_counter())
+        times[name].append(1000 * (clock[-1] - clock[-2]))
+
+    q, k, v = run_qkv([layer["layer/x"]])  # (1, N, heads * head_dim) projections
+    lap("qkv (NPU)")
+    q_weight, q_bias, k_weight, k_bias = layer["layer/norms"]
+    q = layer_norm(q, q_weight, q_bias, layer["layer/norm_epsilon"])[0] * HEAD_DIM**-0.5
+    k = layer_norm(k, k_weight, k_bias, layer["layer/norm_epsilon"])[0]
+    lap("q and k norms")
+    selection = select_keys(q, k, layer)
+    lap("k-means, top keys, filter")
+    if run_attend is None:
+        result = cpu_attention(q, k, v[0], *selection, layer)
+        lap("attention, projection (CPU)")
+    else:
+        result = npu_attention(run_attend, q, k, v[0], *selection, layer)
+        lap("gather, attend (NPU), reorder")
     return result
 
 
 def benchmark_sparse_layer(run_qkv: Callable, run_attend: Callable, layer: dict[str, np.ndarray], runs: int) -> None:
-    times = defaultdict(list)
-    output = sparse_layer(run_qkv, run_attend, layer, times)
-    times.clear()
-    for _ in range(runs):
-        sparse_layer(run_qkv, run_attend, layer, times)
-    totals = [sum(step) for step in zip(*times.values())]
-    parts = "  ".join(f"{name} {np.median(values):.1f}" for name, values in times.items())
-    logger.info(
-        "sparse layer %.1f ms (%s)  norm error %.1e, dense vs sparse %.1e",
-        np.median(totals),
-        parts,
-        norm_error(output, layer["layer/sparse"][0]),
-        norm_error(layer["layer/dense"][0], layer["layer/sparse"][0]),
-    )
+    for name, attend in (("NPU", run_attend), ("CPU", None)):
+        times = defaultdict(list)
+        output = sparse_layer(run_qkv, attend, layer, times)
+        times.clear()
+        for _ in range(runs):
+            sparse_layer(run_qkv, attend, layer, times)
+        totals = [sum(step) for step in zip(*times.values())]
+        parts = "  ".join(f"{part} {np.median(values):.1f}" for part, values in times.items())
+        logger.info(
+            "sparse layer, attention on the %s: %.1f ms (%s)  norm error %.1e, dense vs sparse %.1e",
+            name,
+            np.median(totals),
+            parts,
+            norm_error(output, layer["layer/sparse"][0]),
+            norm_error(layer["layer/dense"][0], layer["layer/sparse"][0]),
+        )
 
 
 def main():

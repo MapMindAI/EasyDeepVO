@@ -195,7 +195,7 @@ def global_layer_input(model: VGGTMu, folder: Path, frames: int, width: int, hei
 def sparse_layer_reference(
     attention: Attention, layout: TokenLayout, split: KeySplit, layer_input: torch.Tensor, config: GlobalAttentionConfig
 ) -> dict[str, np.ndarray]:
-    """What the CPU steps between the qkv and attend models need, and the sparse and dense layers' outputs."""
+    """What the CPU steps of the sparse layer need, and the sparse and dense layers' outputs."""
     sparse = SparseGlobalAttention(attention, layout.num_special, config)
     sparse.grid = (layout.rows, layout.columns)
     num_tokens = layer_input.shape[1]
@@ -213,6 +213,8 @@ def sparse_layer_reference(
             [attention.q_norm.weight, attention.q_norm.bias, attention.k_norm.weight, attention.k_norm.bias]
         ),
         "norm_epsilon": torch.tensor(attention.q_norm.eps),
+        "projection_weight": attention.proj.weight.T,
+        "projection_bias": attention.proj.bias,
     }
     return {f"layer/{name}": value.numpy() for name, value in arrays.items()}
 
