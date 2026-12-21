@@ -11,6 +11,9 @@ ONNX and run in onnxruntime. Benchmark against DA3: [wiki](https://github.com/Ma
 | `map_frame_selection.py` | Strategies that pick a query's map frames from a rough pose prior: distance, covisibility, coverage, baseline, retrieval |
 | `benchmark_map_selection.py` | Localizes the same queries with each strategy's map frames and compares their accuracy |
 | `benchmark_map_features.py` | Localizes queries from map frame features computed offline (whole map or small groups) plus a few loop steps, against the normal model |
+| `sparse_global_attention.py` | Training-free sparse global attention for the PyTorch model, off by default; `global_attention.yaml` has its options |
+| `benchmark_global_attention.py` | Compares sparse with dense global attention: pose accuracy, latency per stage, peak memory |
+| `analyze_attention_mass.py` | Share of each query's dense attention weight in its top keys, the sparse selection and fixed key sets, per loop step and head |
 | `pytorch_model.py` | Loads the PyTorch model in fp32 and conditions it on known map poses; shared with `vggt_rk3588/` |
 | `export_onnx.py` | Exports the VGGT-μ network with a dynamic frame count and image size and optional known poses and focal lengths, and checks it against PyTorch at several shapes |
 | `models/vggtmu.onnx` | The export (461 MiB, git-lfs) |
@@ -98,6 +101,18 @@ Runs the map through the trunk once offline, then localizes each query with the 
 (default 4) and m more loop steps (`--join-steps`). The module docstring has the ways to join the query and the sources
 of map features: the whole map (`--map-frames` keyframes, default 500) or groups of `--count` frames. Writes
 `results.csv` and `summary.md`. The stored states of 500 frames take about 4.5 GiB of host memory. Results: [wiki](https://github.com/MapMindAI/EasyDeepVO/wiki/Benchmark---VGGT-mu-Precomputed-Map-Features).
+
+## Sparse global attention
+
+```bash
+python vggt_mu/benchmark_global_attention.py --stages budget filter  # data/vggt_mu_front_640x544 -> output/vggt_mu_global_attention/
+```
+
+PyTorch only. Worth it from about 32 frames at 256x256; with fewer tokens dense attention is as fast or faster.
+Options, decisions and differences from ASAP-3R: [docs/sparse_global_attention.md](../docs/sparse_global_attention.md).
+`--runs 0` skips latency and `--no-accuracy` accuracy. `benchmark_map_selection.py --global-attention <yaml>` runs the
+localization benchmark with it. `analyze_attention_mass.py` measures how much of each query's dense attention weight
+its top keys and the sparse key sets hold (`--frames`, `--size`, `--windows` per sequence). Results: [wiki](https://github.com/MapMindAI/EasyDeepVO/wiki/Benchmark---VGGT-mu-Sparse-Global-Attention).
 
 ## Export
 

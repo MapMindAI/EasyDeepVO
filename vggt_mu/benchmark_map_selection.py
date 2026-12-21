@@ -46,11 +46,13 @@ try:
     from .map_frame_selection import PRIOR_FREE, STRATEGIES, MapFrames, Selector, pose_distances
     from .pytorch_model import known_map_conditioning, load_model
     from .run_vggt_mu_onnx import center_crop_resize, solve_window
+    from .sparse_global_attention import GlobalAttentionConfig, install_global_attention
 except ImportError:
     from benchmark_localization import THRESHOLDS, pose_error
     from map_frame_selection import PRIOR_FREE, STRATEGIES, MapFrames, Selector, pose_distances
     from pytorch_model import known_map_conditioning, load_model
     from run_vggt_mu_onnx import center_crop_resize, solve_window
+    from sparse_global_attention import GlobalAttentionConfig, install_global_attention
 
 logger = get_logger(__name__)
 
@@ -182,11 +184,14 @@ def main():
     parser.add_argument("--width", type=int, default=224)
     parser.add_argument("--height", type=int, default=256)
     parser.add_argument("--steps", type=int, default=12, help="Loop steps of the trunk")
+    parser.add_argument("--global-attention", type=Path, help="YAML as global_attention.yaml (default: dense)")
     parser.add_argument("--output-dir", type=Path, default=Path("output/vggt_mu_map_selection"))
     args = parser.parse_args()
     min_delta_m, min_delta_deg = map(float, args.previous_min_delta.split(":"))
 
     localizer = Localizer(args.steps, args.width, args.height)
+    if args.global_attention:
+        install_global_attention(localizer.model, GlobalAttentionConfig.from_yaml(args.global_attention))
     args.output_dir.mkdir(parents=True, exist_ok=True)
     results_path = args.output_dir / "results.csv"
     rows = []

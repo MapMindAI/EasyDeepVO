@@ -1,0 +1,12 @@
+# GlobalAttentionConfig in sparse_global_attention.py. Set mode to sparse or hybrid to leave the original attention.
+global_attention:
+  mode: dense
+  key_budget: 0.25
+  top_key_ratio: 0.5
+  num_clusters: 32
+  kmeans_iterations: 2
+  coverage_weighting: true
+  filter_missed_top_keys: false
+  centroid_warm_start: false
+  dense_token_threshold: 0
+  sparse_steps: null

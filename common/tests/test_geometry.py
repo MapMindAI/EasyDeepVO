@@ -3,6 +3,7 @@ import pytest
 
 from common.geometry import (
     align_to_map,
+    fit_similarity,
     fuse_covariances,
     project_to_rotation,
     relative_to_map_covariance,
@@ -60,6 +61,15 @@ def test_project_to_rotation(rng):
     np.testing.assert_allclose(projected @ projected.T, np.eye(3), atol=1e-12)
     assert np.linalg.det(projected) == pytest.approx(1.0)
     assert np.linalg.det(project_to_rotation(np.diag([1.0, 1.0, -1.0]))) == pytest.approx(1.0)
+
+
+def test_fit_similarity(rng):
+    source = rng.normal(size=(10, 3))
+    rotation, offset = so3_exp(rng.normal(size=(1, 3)))[0], rng.normal(size=3)
+    scale, fitted_rotation, fitted_offset = fit_similarity(source, 2.5 * source @ rotation.T + offset)
+    assert scale == pytest.approx(2.5)
+    np.testing.assert_allclose(fitted_rotation, rotation, atol=1e-12)
+    np.testing.assert_allclose(fitted_offset, offset, atol=1e-12)
 
 
 def test_align_to_map_recovers_similarity(rng):
