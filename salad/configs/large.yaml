@@ -1,0 +1,4 @@
+# SALAD large on the frozen VGGT-μ encoder. Only values that differ from the TrainConfig defaults (salad/config.py,
+# the official SALAD recipe at 256x224); add any TrainConfig field to override it.
+model: large
+num_workers: 16

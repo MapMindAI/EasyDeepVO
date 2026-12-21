@@ -26,6 +26,11 @@ python vggt_mu/run_vggt_mu_onnx.py --image-dir /path/to/images --frames 5 --widt
 
 * [See detailed read me](vggt_mu/README.md)
 
+# VGGT-μ place recognition (SALAD)
+
+A SALAD head trained on the frozen VGGT-μ encoder, for map frame retrieval from the same encoder pass as pose
+estimation: [salad/README.md](salad/README.md).
+
 # VGGT-μ on RK3588 (in progress)
 
 * [vggt_rk3588/README.md](vggt_rk3588/README.md)

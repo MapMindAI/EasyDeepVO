@@ -22,6 +22,14 @@ EasyDeepVO/
 │   ├── pytorch_model.py       The PyTorch model in fp32 and its known-map conditioning
 │   └── models/vggtmu.onnx     The export (git-lfs)
 │
+├── salad/                     SALAD place recognition head on the frozen VGGT-μ encoder (README.md)
+│   ├── encoder.py, head.py, model.py  Shared frozen encoder, SALAD head, loading VGGT-μ and checkpoints
+│   ├── config.py, configs/    TrainConfig and the small / medium / large YAML files
+│   ├── dataset.py, loss.py    GSV-Cities places, split, sampler, validation sets; multi-similarity loss
+│   ├── retrieval.py, feature_cache.py  Descriptors, exact search and recall; the cached-features format
+│   ├── train.py, evaluate.py, extract_features.py, inspect_dataset.py  CLIs (python -m salad.<name>)
+│   └── tests/                 pytest suite, synthetic inputs
+│
 ├── vggt_rk3588/               VGGT-μ on the RK3588 NPU (in progress)
 │   ├── README.md              Usage and progress log
 │   ├── build_rknn.sh          The split RKNN models with the Docker image (export, then convert)

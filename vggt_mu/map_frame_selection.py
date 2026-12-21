@@ -12,8 +12,10 @@ first one is the model's gauge frame). Those that use the prior:
 - surround: the most covisible frame, then repeatedly the one farthest from those picked among the frames with at least
   SURROUND_OVERLAP of its covisibility: wide baselines around the query.
 - retrieval_near: most similar DINOv3 class token among the frames near the prior, spaced.
+- salad_retrieval_near: the same with SALAD descriptors (salad/).
 Without the prior:
 - retrieval: most similar DINOv3 class token in the whole map, spaced.
+- salad_retrieval: the same with SALAD descriptors.
 """
 
 from dataclasses import dataclass
@@ -89,8 +91,10 @@ class Selector:
         image_size: tuple[int, int],
         similarity: np.ndarray,
         random: np.random.Generator,
+        salad_similarity: np.ndarray | None = None,
     ) -> None:
         self.c2w, self.similarity, self.random = map_frames.c2w, similarity, random
+        self.salad_similarity = salad_similarity
         distance_m, angle_deg = pose_distances(self.c2w, prior_c2w)
         self.pose_distance = combined_distance(distance_m, angle_deg)
         self.near = (distance_m < NEAR_M) & (angle_deg < NEAR_DEG)
@@ -179,12 +183,26 @@ def surround(selector: Selector, count: int) -> list[int]:
     return picked
 
 
+def most_similar(selector: Selector, similarity: np.ndarray, count: int, near: bool) -> list[int]:
+    return spaced(
+        selector.c2w, selector.ranked(np.where(selector.near, similarity, -np.inf) if near else similarity), count
+    )
+
+
 def retrieval(selector: Selector, count: int) -> list[int]:
-    return spaced(selector.c2w, selector.ranked(selector.similarity), count)
+    return most_similar(selector, selector.similarity, count, near=False)
 
 
 def retrieval_near(selector: Selector, count: int) -> list[int]:
-    return spaced(selector.c2w, selector.ranked(np.where(selector.near, selector.similarity, -np.inf)), count)
+    return most_similar(selector, selector.similarity, count, near=True)
+
+
+def salad_retrieval(selector: Selector, count: int) -> list[int]:
+    return most_similar(selector, selector.salad_similarity, count, near=False)
+
+
+def salad_retrieval_near(selector: Selector, count: int) -> list[int]:
+    return most_similar(selector, selector.salad_similarity, count, near=True)
 
 
 STRATEGIES = {
@@ -197,5 +215,8 @@ STRATEGIES = {
     "surround": surround,
     "retrieval_near": retrieval_near,
     "retrieval": retrieval,
+    "salad_retrieval_near": salad_retrieval_near,
+    "salad_retrieval": salad_retrieval,
 }
-PRIOR_FREE = ("retrieval",)
+PRIOR_FREE = ("retrieval", "salad_retrieval")
+SALAD_STRATEGIES = ("salad_retrieval_near", "salad_retrieval")
