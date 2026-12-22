@@ -8,6 +8,7 @@ from salad.prepare_colmap import (
     _read_images_binary,
     _read_images_text,
     covisibility_places,
+    drop_duplicate_scenes,
     find_scenes,
     scene_places,
 )
@@ -88,20 +89,26 @@ def test_close_images_are_skipped():
 
 def test_scenes_to_manifest(tmp_path):
     data_root = tmp_path / "data"
-    for scene, model in (("group/one", "sparse/0"), ("two", "sparse")):
+    # "copy" holds the same image bytes as "group/one" (the same capture processed twice); "other" its own.
+    for scene, model in (("group/one", "sparse/0"), ("copy", "sparse"), ("other", "sparse/0")):
         (data_root / scene / model).mkdir(parents=True)
         _write_binary(data_root / scene / model / "images.bin", OBSERVED)
         for name in OBSERVED:
             (data_root / scene / "images" / name).parent.mkdir(parents=True, exist_ok=True)
-            (data_root / scene / "images" / name).touch()
+            content = name if scene != "other" else f"other {name}"
+            (data_root / scene / "images" / name).write_text(content)
     (data_root / "no_images" / "sparse" / "0").mkdir(parents=True)
     _write_binary(data_root / "no_images" / "sparse" / "0" / "images.bin", OBSERVED)
 
     scenes = find_scenes(data_root)
-    assert [scene.relative_to(data_root).as_posix() for scene, _ in scenes] == ["group/one", "two"]
-    places = [place for scene, model in scenes for place in scene_places(data_root, scene, model, ["b"])]
-    assert [place["key"] for place in places] == ["group/one:000000", "two:000000"]
-    assert places[0]["images"][0] == "group/one/images/a/0.jpg"
+    assert [scene.relative_to(data_root).as_posix() for scene, _ in scenes] == ["copy", "group/one", "other"]
+    results = {
+        scene.relative_to(data_root).as_posix(): scene_places(data_root, scene, model, ["b"]) for scene, model in scenes
+    }
+    assert len(results["group/one"][1]) == 5
+    places = drop_duplicate_scenes(results)
+    assert [place["key"] for place in places] == ["copy:000000", "other:000000"]
+    assert places[0]["images"][0] == "copy/images/a/0.jpg"
 
     index = load_place_manifest(write_places_manifest(tmp_path / "output", data_root, places))
     assert index.num_places == 2

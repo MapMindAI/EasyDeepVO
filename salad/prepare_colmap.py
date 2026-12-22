@@ -5,11 +5,17 @@ to images/. Each scene becomes one city. Places come from co-visibility, which n
 and the images that see at least PLACE_SHARED_FRACTION of its 3D points form a place; images that see at least
 BUFFER_SHARED_FRACTION are left out of later places, so places of one scene rarely overlap (they are each other's
 negatives within a batch). Members must be MIN_SPACING_STEPS median camera steps apart or MIN_ANGLE_DEGREES apart in
-viewing direction, so consecutive video frames do not make near-duplicate positives. Writes --output-dir/places.json
-with image_root = --data-root relative to it.
+viewing direction, so consecutive video frames do not make near-duplicate positives.
+
+The same capture processed twice would give the same spot as two places, a false negative in the same batch (scenes
+batch in name order). So scenes are kept largest first, and a scene is dropped when DUPLICATE_FRACTION of its place
+images are byte-identical (MD5) to images of a kept scene; re-encoded copies are not caught: list them in
+--exclude-scenes. Writes --output-dir/places.json with image_root = --data-root relative to it.
 """
 
 import argparse
+import fnmatch
+import hashlib
 import os
 import struct
 from collections import Counter
@@ -29,6 +35,7 @@ PLACE_SHARED_FRACTION = 0.1
 BUFFER_SHARED_FRACTION = 0.05
 MIN_SPACING_STEPS = 2.0
 MIN_ANGLE_DEGREES = 30.0
+DUPLICATE_FRACTION = 0.2
 MODEL_FOLDERS = ("sparse/0", "sparse")
 
 
@@ -151,7 +158,8 @@ def covisibility_places(images: dict[str, RegisteredImage]) -> list[list[str]]:
     return places
 
 
-def scene_places(data_root: Path, scene: Path, model: Path, skip_folders: list[str]) -> list[dict]:
+def scene_places(data_root: Path, scene: Path, model: Path, skip_folders: list[str]) -> tuple[list[dict], set[str]]:
+    """The scene's places and the MD5 digests of their images."""
     images_bin = model / "images.bin"
     images = _read_images_binary(images_bin) if images_bin.is_file() else _read_images_text(model / "images.txt")
     image_folder = scene / "images"
@@ -166,10 +174,30 @@ def scene_places(data_root: Path, scene: Path, model: Path, skip_folders: list[s
     kept = {name: image for name, image in images.items() if name in present and name.split("/")[0] not in skip_folders}
     city = scene.relative_to(data_root).as_posix()
     prefix = image_folder.relative_to(data_root).as_posix()
-    return [
+    places = [
         {"key": f"{city}:{number:06d}", "city": city, "images": [f"{prefix}/{name}" for name in names]}
         for number, names in enumerate(covisibility_places(kept))
     ]
+    digests = {
+        hashlib.md5((data_root / image).read_bytes()).hexdigest() for place in places for image in place["images"]
+    }
+    return places, digests
+
+
+def drop_duplicate_scenes(scenes: dict[str, tuple[list[dict], set[str]]]) -> list[dict]:
+    """Places of the scenes kept largest first, without scenes mostly made of images of a kept scene."""
+    owner: dict[str, str] = {}
+    places = []
+    for city in sorted(scenes, key=lambda city: (-len(scenes[city][1]), city)):
+        city_places, digests = scenes[city]
+        shared = Counter(owner[digest] for digest in digests if digest in owner)
+        if digests and sum(shared.values()) >= DUPLICATE_FRACTION * len(digests):
+            original, count = shared.most_common(1)[0]
+            logger.warning("dropping %s: %d of %d images also in %s", city, count, len(digests), original)
+            continue
+        owner.update((digest, city) for digest in digests if digest not in owner)
+        places += city_places
+    return sorted(places, key=lambda place: place["key"])
 
 
 def parse_args() -> argparse.Namespace:
@@ -182,6 +210,12 @@ def parse_args() -> argparse.Namespace:
         default=[],
         help="Subfolders of images/ to leave out, e.g. up down for cube-map captures (sky and ground views)",
     )
+    parser.add_argument(
+        "--exclude-scenes",
+        nargs="*",
+        default=[],
+        help="Scene paths (relative to --data-root, shell patterns) to leave out, e.g. '*_wrong_stereo_extrinsic'",
+    )
     parser.add_argument("--workers", type=int, default=os.cpu_count(), help="Scenes read in parallel")
     return parser.parse_args()
 
@@ -189,19 +223,23 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     data_root = args.data_root.resolve()
-    scenes = find_scenes(data_root)
-    logger.info("found %d COLMAP scenes under %s", len(scenes), data_root)
-    places = []
+    scenes = [
+        (scene, model)
+        for scene, model in find_scenes(data_root)
+        if not any(fnmatch.fnmatch(scene.relative_to(data_root).as_posix(), pattern) for pattern in args.exclude_scenes)
+    ]
+    logger.info("found %d COLMAP scenes under %s (after --exclude-scenes)", len(scenes), data_root)
+    results = {}
     with ProcessPoolExecutor(args.workers) as pool:
         futures = [
             pool.submit(scene_places, data_root, scene, model, args.skip_image_folders) for scene, model in scenes
         ]
         for (scene, _), future in zip(scenes, futures):
             try:
-                places += future.result()
+                results[scene.relative_to(data_root).as_posix()] = future.result()
             except Exception:
                 logger.exception("skipping %s", scene)
-    write_places_manifest(args.output_dir, data_root, places)
+    write_places_manifest(args.output_dir, data_root, drop_duplicate_scenes(results))
 
 
 if __name__ == "__main__":

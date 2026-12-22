@@ -37,12 +37,14 @@ python -m salad.train --config salad/configs/medium.yaml \
 COLMAP reconstructions (e.g. 3D Gaussian Splatting captures) become training places too: every folder under
 `--data-root` with `sparse/0/images.bin` (or `images.txt`, or `sparse/` directly) and `images/` is one city, and
 places are images sharing COLMAP 3D points, at least 2 median camera steps or 30 degrees apart so consecutive
-frames do not make near-duplicate positives (no metric scale needed; see the `prepare_colmap.py` docstring). For
-cube-map captures, leave out the sky and ground faces:
+frames do not make near-duplicate positives (no metric scale needed; see the `prepare_colmap.py` docstring). A scene
+that mostly repeats the images of a larger one (the same capture processed twice) is dropped with a warning, so the
+same spot is not its own false negative; `--exclude-scenes` leaves out scenes by pattern. For cube-map captures,
+leave out the sky and ground faces:
 
 ```bash
 python -m salad.prepare_colmap --data-root /mnt/data/<3dgs datasets> --output-dir /mnt/data/salad_datasets/colmap \
-    --skip-image-folders up down
+    --skip-image-folders up down --exclude-scenes '*_wrong_stereo_extrinsic'
 python -m salad.inspect_dataset --data-root /mnt/data/salad_datasets/colmap/places.json \
     --config salad/configs/medium.yaml --verify-sample 2000
 ```
