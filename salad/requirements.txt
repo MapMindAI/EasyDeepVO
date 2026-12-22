@@ -1,4 +1,4 @@
-# Training and evaluation of the SALAD head, on top of ../../requirement.txt and vggt-mu on PYTHONPATH.
+# Training and evaluation of the SALAD head, on top of ../requirement.txt and vggt-mu on PYTHONPATH.
 torchvision
 pytorch-metric-learning>=2.3
 pyyaml

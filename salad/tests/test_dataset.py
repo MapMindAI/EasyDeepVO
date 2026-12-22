@@ -5,17 +5,20 @@ import cv2
 import numpy as np
 import pytest
 import torch
+from torch.utils.data import DataLoader
 
 from vggt_mu.run_vggt_mu_onnx import center_crop_resize
 from salad.config import TrainConfig
 from salad.dataset import (
-    GSVCitiesIndex,
-    GSVCitiesPlaces,
+    PLACES_MANIFEST_FORMAT,
     PlaceBatchSampler,
+    PlacesDataset,
+    PlacesIndex,
     build_index,
     internal_val_set,
     load_external_set,
     load_image,
+    load_place_manifest,
     split_places,
     write_split_manifest,
 )
@@ -73,7 +76,7 @@ def test_index_counts_labels_and_missing_files(gsv_root):
 
 def test_index_json_round_trip(gsv_root):
     index = build_index(gsv_root)
-    loaded = GSVCitiesIndex.from_json(json.loads(json.dumps(index.to_json())))
+    loaded = PlacesIndex.from_json(json.loads(json.dumps(index.to_json())))
     assert loaded.root == index.root and loaded.place_keys == index.place_keys
     assert all(np.array_equal(a, b) for a, b in zip(loaded.place_images, index.place_images))
 
@@ -97,7 +100,7 @@ def test_sampler_batches_distinct_places_in_city_order_and_reshuffles(gsv_root):
 
 def test_place_items_have_distinct_images_and_correct_labels(gsv_root):
     index = build_index(gsv_root)
-    dataset = GSVCitiesPlaces(index, CONFIG, augment=False)
+    dataset = PlacesDataset(index, CONFIG, augment=False)
     for label in range(index.num_places):
         images, labels = dataset[(1, label)]
         assert images.shape == (4, 3, 32, 48) and images.dtype == torch.uint8
@@ -108,7 +111,7 @@ def test_place_items_have_distinct_images_and_correct_labels(gsv_root):
 
 
 def test_augmented_items_are_deterministic_and_leave_global_rng(gsv_root):
-    dataset = GSVCitiesPlaces(build_index(gsv_root), CONFIG, augment=True)
+    dataset = PlacesDataset(build_index(gsv_root), CONFIG, augment=True)
     torch.manual_seed(0)
     expected_next = torch.rand(1)
     torch.manual_seed(0)
@@ -120,7 +123,7 @@ def test_augmented_items_are_deterministic_and_leave_global_rng(gsv_root):
 def test_unreadable_image_is_replaced(gsv_root):
     index = build_index(gsv_root)
     label = index.place_keys.index("Boston:8")
-    dataset = GSVCitiesPlaces(index, CONFIG, augment=False)
+    dataset = PlacesDataset(index, CONFIG, augment=False)
     for epoch in range(6):
         assert dataset[(epoch, label)][0].shape[0] == 4
 
@@ -162,3 +165,81 @@ def test_external_set_formats(tmp_path, kind):
     retrieval_set = load_external_set("set", tmp_path / "images", tmp_path)
     assert retrieval_set.database[1] == tmp_path / "images" / "db/b.jpg"
     assert len(retrieval_set.queries) == len(retrieval_set.positives) == 1
+
+
+def _write_manifest_dataset(tmp_path):
+    images = tmp_path / "images"
+    (images / "a").mkdir(parents=True)
+    (images / "b").mkdir(parents=True)
+    places = []
+    colour = 0
+    for city, key, count in [("a", "a:1", 4), ("a", "a:small", 2), ("b", "b:1", 4)]:
+        paths = []
+        for i in range(count):
+            relative = f"{city}/{key.replace(':', '_')}_{i}.jpg"
+            colour += 1
+            image = np.full((60, 80, 3), colour, np.uint8)
+            image[0, 0] = colour
+            cv2.imwrite(str(images / relative), image)
+            paths.append(relative)
+        places.append({"key": key, "city": city, "images": paths})
+    manifest_dir = tmp_path / "manifest"
+    manifest_dir.mkdir()
+    manifest = {"format": PLACES_MANIFEST_FORMAT, "image_root": "../images", "places": places}
+    path = manifest_dir / "places.json"
+    path.write_text(json.dumps(manifest))
+    return manifest_dir, path, images
+
+
+def test_places_manifest_index_and_dataloader(tmp_path):
+    manifest_dir, path, images = _write_manifest_dataset(tmp_path)
+    index = build_index(manifest_dir)
+    assert index.source == "manifest" and index.root == images.resolve()
+    assert index.cities == ["a", "b"] and index.place_keys == ["a:1", "b:1"]
+    assert index.place_city == [0, 1]
+    assert [len(items) for items in index.place_images] == [4, 4]
+    assert index.statistics["a"].places == 2 and index.statistics["a"].kept_places == 1
+    assert index.statistics["a"].kept_images == 4 and index.statistics["b"].kept_images == 4
+    assert build_index(path).place_keys == index.place_keys
+    filtered = load_place_manifest(path, cities=["b"])
+    assert filtered.cities == ["b"] and filtered.place_keys == ["b:1"]
+    loaded = PlacesIndex.from_json(json.loads(json.dumps(index.to_json())))
+    assert loaded.root == index.root and loaded.source == "manifest"
+    assert loaded.place_keys == index.place_keys
+
+    dataset = PlacesDataset(index, CONFIG, augment=False)
+    for label in range(index.num_places):
+        images_batch, labels = dataset[(1, label)]
+        assert images_batch.shape == (4, 3, 32, 48) and labels.tolist() == [label] * 4
+    sampler = PlaceBatchSampler(np.arange(index.num_places), index.place_city, 2, seed=1)
+    batch = next(iter(DataLoader(dataset, batch_sampler=sampler, num_workers=0)))
+    assert batch[0].shape == (2, 4, 3, 32, 48) and batch[1].shape == (2, 4)
+    train, val, split_id = split_places(index, 1, seed=5)
+    assert split_id.startswith("manifest:") and len(val) == 1 and len(train) == 1
+
+
+def test_places_manifest_absolute_image_root(tmp_path):
+    _, path, images = _write_manifest_dataset(tmp_path)
+    manifest = json.loads(path.read_text())
+    manifest["image_root"] = str(images)
+    path.write_text(json.dumps(manifest))
+    assert load_place_manifest(path).root == images.resolve()
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda manifest: manifest.update(format="other"),
+        lambda manifest: manifest["places"].append(dict(manifest["places"][0])),
+        lambda manifest: manifest["places"][0]["images"].append("/abs/image.jpg"),
+        lambda manifest: manifest["places"][0]["images"].append("../escape.jpg"),
+        lambda manifest: manifest["places"][0].update(city=""),
+    ],
+)
+def test_places_manifest_rejects_invalid_files(tmp_path, mutate):
+    _, path, _ = _write_manifest_dataset(tmp_path)
+    manifest = json.loads(path.read_text())
+    mutate(manifest)
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError):
+        load_place_manifest(path)

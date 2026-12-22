@@ -25,7 +25,7 @@ EasyDeepVO/
 ├── salad/                     SALAD place recognition head on the frozen VGGT-μ encoder (README.md)
 │   ├── encoder.py, head.py, model.py  Shared frozen encoder, SALAD head, loading VGGT-μ and checkpoints
 │   ├── config.py, configs/    TrainConfig and the small / medium / large YAML files
-│   ├── dataset.py, loss.py    GSV-Cities places, split, sampler, validation sets; multi-similarity loss
+│   ├── dataset.py, loss.py    Places index (manifest / GSV-Cities), split, sampler, validation sets; loss
 │   ├── retrieval.py, feature_cache.py  Descriptors, exact search and recall; the cached-features format
 │   ├── train.py, evaluate.py, extract_features.py, inspect_dataset.py  CLIs (python -m salad.<name>)
 │   ├── prepare_retrieval.py   CLI: retrieval datasets -> GSV-Cities-layout training folder + validation sets

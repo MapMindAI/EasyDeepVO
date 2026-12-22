@@ -1,5 +1,5 @@
-"""Check a GSV-Cities folder without training: per-city rows, missing and unmatched files, places with enough images,
-the training batches it gives, and with --verify-images (or --verify-sample N) whether the images decode.
+"""Check a GSV-Cities folder or places manifest without training: per-city places and images, the training batches
+the split gives, and with --verify-images (or --verify-sample N) whether the images decode.
 
 Exits with status 1 if images fail to decode or no place is usable.
 """
@@ -26,7 +26,9 @@ def readable(path: Path) -> bool:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--data-root", type=Path, required=True)
+    parser.add_argument(
+        "--data-root", type=Path, required=True, help="GSV-Cities folder or places manifest (places.json)"
+    )
     parser.add_argument("--config", type=Path, help="Training configuration (cities, places per batch, split)")
     parser.add_argument("--verify-images", action="store_true", help="Decode every image")
     parser.add_argument("--verify-sample", type=int, default=0, help="Decode this many random images")

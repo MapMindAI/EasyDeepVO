@@ -1,4 +1,4 @@
-"""Extract the frozen VGGT-μ DINOv3 features of every GSV-Cities image once, for training without the encoder.
+"""Extract the frozen VGGT-μ DINOv3 features of every training image once, for training without the encoder.
 
 Writes the cache described in feature_cache.py: fp16 patch and class tokens in shards of --shard-size images, with
 the encoder id and preprocessing in meta.json. Shards already written are skipped, so an interrupted run resumes.
@@ -48,7 +48,9 @@ class ShardWriter:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--data-root", type=Path, required=True)
+    parser.add_argument(
+        "--data-root", type=Path, required=True, help="GSV-Cities folder or places manifest (places.json)"
+    )
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--shard-size", type=int, default=4096, help="Images per shard (~1.4 GB at 256x224)")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")

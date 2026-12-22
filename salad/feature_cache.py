@@ -1,6 +1,6 @@
 """The on-disk cache of frozen encoder features (written by extract_features.py) and datasets reading it.
 
-<cache>/meta.json (format, cache_key, dtype, sizes), images.json (GSVCitiesIndex.to_json), and per shard of
+<cache>/meta.json (format, cache_key, dtype, sizes), images.json (PlacesIndex.to_json), and per shard of
 shard_size images shard_<i>_patch.npy (n, P, 768) and shard_<i>_class.npy (n, 768), fp16; the class file is
 written last and marks the shard complete.
 """
@@ -14,7 +14,7 @@ import torch
 from torch.utils.data import Dataset
 
 from .config import TrainConfig
-from .dataset import GSVCitiesIndex, place_draw
+from .dataset import PlacesIndex, place_draw
 
 CACHE_FORMAT = "vggtmu_salad_features_v1"
 EMBED_DIM = 768
@@ -35,14 +35,14 @@ def shard_paths(directory: Path, shard: int) -> tuple[Path, Path]:
 
 
 class FeatureCache:
-    """The shards of a cache, memory-mapped on first use, and its GSV-Cities index."""
+    """The shards of a cache, memory-mapped on first use, and its places index."""
 
     def __init__(self, directory: Path) -> None:
         self.directory = directory
         self.meta = json.loads((directory / "meta.json").read_text())
         if self.meta.get("format") != CACHE_FORMAT:
             raise ValueError(f"{directory} is not a {CACHE_FORMAT} feature cache")
-        self.index = GSVCitiesIndex.from_json(json.loads((directory / "images.json").read_text()))
+        self.index = PlacesIndex.from_json(json.loads((directory / "images.json").read_text()))
         self.shard_size = self.meta["shard_size"]
         self.shards: dict[int, tuple[np.ndarray, np.ndarray]] = {}
 
@@ -74,7 +74,7 @@ class FeatureCache:
 
 class CachedPlaces(Dataset):
     """dataset[(epoch, label)] -> (images_per_place, P, 768) patch and (images_per_place, 768) class tokens of
-    distinct random images of the place, and their labels; place_draw as GSVCitiesPlaces."""
+    distinct random images of the place, and their labels; place_draw as PlacesDataset."""
 
     def __init__(self, cache: FeatureCache, config: TrainConfig) -> None:
         self.cache, self.config = cache, config

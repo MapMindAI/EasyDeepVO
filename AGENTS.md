@@ -101,6 +101,7 @@ than claiming it is verified.
 - `README.md` – project overview and quick start
 - `vggt_mu/README.md` – VGGT-μ ONNX export, VO and localization benchmark
 - `salad/README.md` – SALAD head: training, evaluation, feature cache, SALAD map frame selection
+- `docs/salad_dataset_format.md` – SALAD training places manifest format (`places.json`) and its dataloader
 - `docs/README.md` – index of the docs below
 - `docs/repo_structure.md` – directory and file map
 - `docs/development.md` – environment, tests, style, known gaps

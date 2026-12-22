@@ -17,7 +17,9 @@ python -m salad.train --config salad/configs/medium.yaml --data-root /data/GSV-C
     --output-dir output/salad/medium --device cuda
 ```
 
-`--data-root` must be the folder holding `Images/` and `Dataframes/`; `inspect_dataset` says so if it is not.
+`--data-root` is either a folder holding `Images/` and `Dataframes/` (GSV-Cities) or a places manifest
+(`places.json`, or a folder containing it); see [docs/salad_dataset_format.md](../docs/salad_dataset_format.md).
+`inspect_dataset` rejects a folder that is neither.
 
 ## Architecture
 
@@ -51,12 +53,12 @@ with more patches than clusters work (224x224: 196 patches, 256x224: 224, 144x25
 | `head.py` | `SaladHead`, `log_sinkhorn`, the three presets |
 | `model.py` | Loading VGGT-μ (EasyDeepVO's `load_model`) and a head from a checkpoint |
 | `config.py` | `TrainConfig`, the fields of `configs/*.yaml` |
-| `dataset.py` | GSV-Cities index, place split, in-city batch sampler, image loading, external validation sets |
+| `dataset.py` | Places index (places.json manifest or GSV-Cities), place split, in-city batch sampler, image loading, external validation sets |
 | `loss.py` | Multi-similarity loss and miner (pytorch-metric-learning), mined-pair statistics |
 | `retrieval.py` | Descriptors of a retrieval set, exact search, Recall@k (training validation and evaluation) |
 | `feature_cache.py` | The cached-features format and the datasets reading it |
 | `train.py`, `evaluate.py`, `extract_features.py`, `inspect_dataset.py` | The CLIs, run as `python -m salad.<name>` from the repo root |
-| `prepare_retrieval.py` | Builds a GSV-Cities-layout training folder and SALAD-format validation sets from Pittsburgh, MSLS and VLP under `/mnt/data/retrieval/` |
+| `prepare_retrieval.py` | Builds a GSV-Cities-layout training folder and SALAD-format validation sets from the retrieval datasets under `--data-root` |
 
 ## Dataset
 

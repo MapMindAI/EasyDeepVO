@@ -1,10 +1,12 @@
-"""GSV-Cities places for SALAD training, the held-out place split, and image lists for retrieval validation.
+"""Places for SALAD training, the held-out place split, and image lists for retrieval validation.
 
-GSV-Cities layout (https://github.com/amaralibey/gsv-cities): Dataframes/<City>.csv with columns place_id, year,
-month, northdeg, city_id, lat, lon, panoid, one row per image, and Images/<city_id>/ holding
-<city_id>_<place_id:07d>_<year:04d>_<month:02d>_<northdeg:03d>_<lat>_<lon>_<panoid>.jpg. Files are matched to rows by
-(place_id, year, month, panoid) parsed from the name, so neither the float formatting of lat/lon nor the extension's
-case matters.
+Two training data sources are supported:
+- places manifest (`places.json`, format vggtmu_salad_places_v1; see docs/salad_dataset_format.md), and
+- GSV-Cities layout (https://github.com/amaralibey/gsv-cities): Dataframes/<City>.csv with columns place_id, year,
+  month, northdeg, city_id, lat, lon, panoid, one row per image, and Images/<city_id>/ holding
+  <city_id>_<place_id:07d>_<year:04d>_<month:02d>_<northdeg:03d>_<lat>_<lon>_<panoid>.jpg. Files are matched to rows
+  by (place_id, year, month, panoid) parsed from the name, so neither the float formatting of lat/lon nor the
+  extension's case matters.
 
 Images reach the model as uint8 (3, H, W) RGB; the encoder converts them to [0, 1] and normalizes them once.
 """
@@ -31,6 +33,9 @@ from vggt_mu.run_vggt_mu_onnx import IMAGE_SUFFIXES, center_crop_resize
 from .config import TrainConfig
 
 logger = get_logger(__name__)
+
+PLACES_MANIFEST_NAME = "places.json"
+PLACES_MANIFEST_FORMAT = "vggtmu_salad_places_v1"
 
 
 class ImageLoadError(RuntimeError):
@@ -65,29 +70,30 @@ class CityStatistics:
 
 
 @dataclass
-class GSVCitiesIndex:
+class PlacesIndex:
     """The images of every place with at least min_images_per_place files; labels are dense across cities."""
 
     root: Path
     cities: list[str]
     image_paths: list[str] = field(default_factory=list)  # relative to root
     image_labels: list[int] = field(default_factory=list)
-    place_keys: list[str] = field(default_factory=list)  # "<city>:<place_id>", by label
+    place_keys: list[str] = field(default_factory=list)  # unique place id, by label
     place_city: list[int] = field(default_factory=list)  # index into cities, by label
     place_images: list[np.ndarray] = field(default_factory=list)  # image indices, by label
     statistics: dict[str, CityStatistics] = field(default_factory=dict)
     missing_examples: list[str] = field(default_factory=list)
+    source: str = "gsv"  # "gsv" or "manifest"
 
     @property
     def num_places(self) -> int:
         return len(self.place_keys)
 
     def to_json(self) -> dict:
-        names = ("cities", "image_paths", "image_labels", "place_keys", "place_city")
+        names = ("cities", "image_paths", "image_labels", "place_keys", "place_city", "source")
         return {"root": str(self.root)} | {name: getattr(self, name) for name in names}
 
     @classmethod
-    def from_json(cls, values: dict) -> "GSVCitiesIndex":
+    def from_json(cls, values: dict) -> "PlacesIndex":
         index = cls(**values | {"root": Path(values["root"])})
         labels = np.asarray(index.image_labels)
         index.place_images = np.split(np.argsort(labels, kind="stable"), np.cumsum(np.bincount(labels))[:-1])
@@ -104,12 +110,75 @@ def file_key(name: str, city_id: str) -> tuple[int, int, int, str] | None:
     return int(parts[0]), int(parts[1]), int(parts[2]), parts[6]
 
 
-def build_index(root: Path, cities: list[str] | None = None, min_images_per_place: int = 4) -> GSVCitiesIndex:
+def load_place_manifest(
+    path: Path, cities: list[str] | None = None, min_images_per_place: int = 4
+) -> PlacesIndex:
+    """Read a places.json manifest (format vggtmu_salad_places_v1) into a PlacesIndex."""
+    values = json.loads(path.read_text())
+    if not isinstance(values, dict) or values.get("format") != PLACES_MANIFEST_FORMAT:
+        raise ValueError(f"{path} is not a {PLACES_MANIFEST_FORMAT} places manifest")
+    image_root = Path(values.get("image_root", "."))
+    root = (image_root if image_root.is_absolute() else path.parent / image_root).resolve()
+    raw_places = values.get("places")
+    if not isinstance(raw_places, list):
+        raise ValueError(f"{path}: places must be a list")
+    parsed = []
+    seen_keys = set()
+    for entry in raw_places:
+        if not isinstance(entry, dict):
+            raise ValueError(f"{path}: each place must be an object")
+        key, city, images = entry.get("key"), entry.get("city"), entry.get("images")
+        if not isinstance(key, str) or not key:
+            raise ValueError(f"{path}: every place needs a non-empty string key")
+        if key in seen_keys:
+            raise ValueError(f"{path}: duplicate place key {key!r}")
+        if not isinstance(city, str) or not city:
+            raise ValueError(f"{path}: place {key!r} needs a non-empty string city")
+        if not isinstance(images, list) or not all(isinstance(image, str) and image for image in images):
+            raise ValueError(f"{path}: place {key!r} needs a list of non-empty image paths")
+        normalized = []
+        for image in images:
+            if Path(image).is_absolute() or ".." in Path(image).parts:
+                raise ValueError(f"{path}: image path {image!r} must be relative to image_root without ..")
+            normalized.append(Path(image).as_posix())
+        if len(set(normalized)) != len(normalized):
+            raise ValueError(f"{path}: place {key!r} lists an image more than once")
+        seen_keys.add(key)
+        parsed.append((key, city, normalized))
+
+    selected_cities = list(cities) if cities is not None else sorted({city for _, city, _ in parsed})
+    city_numbers = {city: number for number, city in enumerate(selected_cities)}
+    index = PlacesIndex(root=root, cities=selected_cities, source="manifest")
+    index.statistics = {city: CityStatistics() for city in selected_cities}
+    for key, city, images in parsed:
+        if city not in city_numbers:
+            continue
+        statistics = index.statistics[city]
+        statistics.places += 1
+        if len(images) < min_images_per_place:
+            continue
+        start = len(index.image_paths)
+        index.image_paths += images
+        index.image_labels += [index.num_places] * len(images)
+        index.place_images.append(np.arange(start, start + len(images)))
+        index.place_keys.append(key)
+        index.place_city.append(city_numbers[city])
+        statistics.kept_places += 1
+        statistics.kept_images += len(images)
+    return index
+
+
+def build_index(root: Path, cities: list[str] | None = None, min_images_per_place: int = 4) -> PlacesIndex:
+    """Build the places index from a places.json manifest (file or folder holding it) or a GSV-Cities folder."""
+    if root.is_file():
+        return load_place_manifest(root, cities, min_images_per_place)
+    if (root / PLACES_MANIFEST_NAME).is_file():
+        return load_place_manifest(root / PLACES_MANIFEST_NAME, cities, min_images_per_place)
     frames_dir = root / "Dataframes"
     if not frames_dir.is_dir() or not (root / "Images").is_dir():
-        raise FileNotFoundError(f"{root} has no Dataframes/ and Images/ (GSV-Cities layout)")
+        raise FileNotFoundError(f"{root} has no places.json, Dataframes/ or Images/")
     cities = cities or sorted(path.stem for path in frames_dir.glob("*.csv"))
-    index = GSVCitiesIndex(root=root, cities=list(cities))
+    index = PlacesIndex(root=root, cities=list(cities))
     for city_number, city in enumerate(cities):
         with open(frames_dir / f"{city}.csv", newline="", encoding="utf-8") as f:
             rows = list(csv.DictReader(f))
@@ -151,29 +220,37 @@ def build_index(root: Path, cities: list[str] | None = None, min_images_per_plac
     return index
 
 
-def log_statistics(index: GSVCitiesIndex) -> None:
-    lines = [f"{'city':<16}{'csv rows':>10}{'missing':>9}{'unmatched':>11}{'places':>8}{'kept':>8}{'images':>9}"]
-    for city, s in index.statistics.items():
-        lines.append(
-            f"{city:<16}{s.csv_rows:>10}{s.missing_files:>9}{s.unmatched_files:>11}{s.places:>8}"
-            f"{s.kept_places:>8}{s.kept_images:>9}"
-        )
+def log_statistics(index: PlacesIndex) -> None:
+    if index.source == "manifest":
+        lines = [f"{'city':<16}{'places':>8}{'kept':>8}{'images':>9}"]
+        for city, s in index.statistics.items():
+            lines.append(f"{city:<16}{s.places:>8}{s.kept_places:>8}{s.kept_images:>9}")
+        title = "Places manifest statistics"
+    else:
+        lines = [f"{'city':<16}{'csv rows':>10}{'missing':>9}{'unmatched':>11}{'places':>8}{'kept':>8}{'images':>9}"]
+        for city, s in index.statistics.items():
+            lines.append(
+                f"{city:<16}{s.csv_rows:>10}{s.missing_files:>9}{s.unmatched_files:>11}{s.places:>8}"
+                f"{s.kept_places:>8}{s.kept_images:>9}"
+            )
+        title = "GSV-Cities statistics"
     sizes = Counter(len(images) for images in index.place_images)
     lines.append(f"{len(index.cities)} cities, {index.num_places} places, {len(index.image_paths)} images")
     lines.append("Images per place: " + ", ".join(f"{size}: {count}" for size, count in sorted(sizes.items())))
-    logger.info("GSV-Cities statistics\n%s", "\n".join(lines))
+    logger.info("%s\n%s", title, "\n".join(lines))
     if index.missing_examples:
         logger.warning("CSV rows without an image file, e.g.:\n%s", "\n".join(index.missing_examples))
 
 
-def split_places(index: GSVCitiesIndex, num_val_places: int, seed: int) -> tuple[np.ndarray, np.ndarray, str]:
-    """Train and validation place labels, disjoint, and the split's identifier ("gsv:all" without validation places).
+def split_places(index: PlacesIndex, num_val_places: int, seed: int) -> tuple[np.ndarray, np.ndarray, str]:
+    """Train and validation place labels, disjoint, and the split's identifier ("<source>:all" without validation
+    places).
 
     Validation places are those whose hash of (seed, place key) is lowest, so the split of a place does not depend on
     which other places are present.
     """
     if num_val_places == 0:
-        return np.arange(index.num_places), np.zeros(0, dtype=np.int64), "gsv:all"
+        return np.arange(index.num_places), np.zeros(0, dtype=np.int64), f"{index.source}:all"
     if num_val_places >= index.num_places:
         raise ValueError(f"internal_val_places ({num_val_places}) must be below the place count ({index.num_places})")
 
@@ -184,7 +261,7 @@ def split_places(index: GSVCitiesIndex, num_val_places: int, seed: int) -> tuple
     val = np.sort(np.array(order[:num_val_places], dtype=np.int64))
     train = np.setdiff1d(np.arange(index.num_places), val)
     keys = "\n".join(sorted(index.place_keys[label] for label in val))
-    split_id = f"gsv:{num_val_places}:{seed}:" + hashlib.sha256(keys.encode()).hexdigest()[:16]
+    split_id = f"{index.source}:{num_val_places}:{seed}:" + hashlib.sha256(keys.encode()).hexdigest()[:16]
     return train, val, split_id
 
 
@@ -198,7 +275,7 @@ class RetrievalSet:
     positives: list[np.ndarray]
 
 
-def internal_val_set(index: GSVCitiesIndex, val_labels: np.ndarray) -> RetrievalSet:
+def internal_val_set(index: PlacesIndex, val_labels: np.ndarray) -> RetrievalSet:
     """Per held-out place, its first image as query and the others in the database: never the query itself."""
     database, queries, query_labels, database_labels = [], [], [], []
     for label in val_labels:
@@ -212,7 +289,7 @@ def internal_val_set(index: GSVCitiesIndex, val_labels: np.ndarray) -> Retrieval
     return RetrievalSet("gsv_val", database, queries, positives)
 
 
-def write_split_manifest(path: Path, index: GSVCitiesIndex, val_labels: np.ndarray, split_id: str) -> None:
+def write_split_manifest(path: Path, index: PlacesIndex, val_labels: np.ndarray, split_id: str) -> None:
     val_set = internal_val_set(index, val_labels)
     manifest = {
         "split_id": split_id,
@@ -281,12 +358,12 @@ def place_draw(seed: int, epoch: int, label: int, place_images: np.ndarray) -> t
     return random, random.permutation(place_images)
 
 
-class GSVCitiesPlaces(Dataset):
+class PlacesDataset(Dataset):
     """dataset[(epoch, label)] -> (images_per_place, 3, H, W) uint8 of distinct random images of the place, and their
     labels. Deterministic in (seed, epoch, label) whatever the worker; unreadable images are replaced by other images
     of the place."""
 
-    def __init__(self, index: GSVCitiesIndex, config: TrainConfig, augment: bool = True) -> None:
+    def __init__(self, index: PlacesIndex, config: TrainConfig, augment: bool = True) -> None:
         self.index, self.config = index, config
         self.augment = (
             T.RandAugment(

@@ -30,8 +30,8 @@ from common.logging_utils import configure_logging, get_logger
 
 from .config import TrainConfig, load_config
 from .dataset import (
-    GSVCitiesPlaces,
     PlaceBatchSampler,
+    PlacesDataset,
     build_index,
     internal_val_set,
     load_external_set,
@@ -129,7 +129,11 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--config", type=Path, required=True, help="e.g. salad/configs/medium.yaml")
     source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--data-root", type=Path, help="GSV-Cities folder (Images/, Dataframes/)")
+    source.add_argument(
+        "--data-root",
+        type=Path,
+        help="GSV-Cities folder (Images/, Dataframes/) or places manifest (places.json, or the folder holding it)",
+    )
     source.add_argument("--feature-cache", type=Path, help="Output of extract_features: no augmentation")
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--device", default="cuda")
@@ -174,7 +178,7 @@ def main() -> None:
     else:
         index = build_index(args.data_root, config.cities, config.min_images_per_place)
         log_statistics(index)
-        dataset, internal_features = GSVCitiesPlaces(index, config, augment=True), encode_images
+        dataset, internal_features = PlacesDataset(index, config, augment=True), encode_images
 
         def batch_features(batch) -> EncoderFeatures:
             images = batch[0].flatten(0, 1).to(device, non_blocking=True).float() / 255

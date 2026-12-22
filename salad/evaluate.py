@@ -40,7 +40,9 @@ def markdown_table(rows: list[dict]) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--checkpoint", type=Path, nargs="*", default=[], help="SALAD checkpoints, e.g. best_r1.pt")
-    parser.add_argument("--data-root", type=Path, help="GSV-Cities, for the held-out places of the training split")
+    parser.add_argument(
+        "--data-root", type=Path, help="GSV-Cities folder or places manifest, for the held-out places of the split"
+    )
     parser.add_argument(
         "--val-set", action="append", default=[], help="NAME:IMAGE_ROOT:GROUND_TRUTH_DIR (SALAD datasets/ format)"
     )
