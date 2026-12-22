@@ -28,6 +28,7 @@ EasyDeepVO/
 │   ├── dataset.py, loss.py    GSV-Cities places, split, sampler, validation sets; multi-similarity loss
 │   ├── retrieval.py, feature_cache.py  Descriptors, exact search and recall; the cached-features format
 │   ├── train.py, evaluate.py, extract_features.py, inspect_dataset.py  CLIs (python -m salad.<name>)
+│   ├── prepare_retrieval.py   CLI: retrieval datasets -> GSV-Cities-layout training folder + validation sets
 │   └── tests/                 pytest suite, synthetic inputs
 │
 ├── vggt_rk3588/               VGGT-μ on the RK3588 NPU (in progress)
