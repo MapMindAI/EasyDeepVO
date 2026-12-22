@@ -36,7 +36,8 @@ python -m salad.train --config salad/configs/medium.yaml \
 
 COLMAP reconstructions (e.g. 3D Gaussian Splatting captures) become training places too: every folder under
 `--data-root` with `sparse/0/images.bin` (or `images.txt`, or `sparse/` directly) and `images/` is one city, and
-places are images sharing COLMAP 3D points (no metric scale needed; see the `prepare_colmap.py` docstring). For
+places are images sharing COLMAP 3D points, at least 2 median camera steps or 30 degrees apart so consecutive
+frames do not make near-duplicate positives (no metric scale needed; see the `prepare_colmap.py` docstring). For
 cube-map captures, leave out the sky and ground faces:
 
 ```bash
