@@ -8,7 +8,7 @@ Training follows the official SALAD recipe (GSV-Cities, 60 places x 4 images, mu
 ## Cloud quick start (A100)
 
 ```bash
-pip install -r requirement.txt -r salad/requirements.txt
+pip install -r requirement.txt -r artifacts/salad_requirements.txt
 git clone https://github.com/davnords/vggt-mu && export PYTHONPATH=$PWD/vggt-mu/src
 python -c "from vggtmu import VGGTMu; VGGTMu.from_pretrained()"     # caches the weights in ~/.cache/torch/hub
 kaggle datasets download -d amaralibey/gsv-cities && unzip -q gsv-cities.zip -d /data/GSV-Cities

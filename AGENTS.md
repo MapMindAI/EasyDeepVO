@@ -78,7 +78,7 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q common/tests
 
 `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` avoids failures from globally installed pytest plugins (e.g. ROS `launch`
 plugins). `salad/` has its own suite (`python -m pytest -q salad/tests`, needs vggt-mu and
-`salad/requirements.txt`); the rest of `vggt_mu/` has no automated tests: say so when you change it rather
+`artifacts/salad_requirements.txt`); the rest of `vggt_mu/` has no automated tests: say so when you change it rather
 than claiming it is verified.
 
 ## Code conventions
