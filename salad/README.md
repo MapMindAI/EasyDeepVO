@@ -34,6 +34,18 @@ python -m salad.train --config salad/configs/medium.yaml \
     --output-dir output/salad/combined_medium --device cuda
 ```
 
+COLMAP reconstructions (e.g. 3D Gaussian Splatting captures) become training places too: every folder under
+`--data-root` with `sparse/0/images.bin` (or `images.txt`, or `sparse/` directly) and `images/` is one city, and
+places are images sharing COLMAP 3D points (no metric scale needed; see the `prepare_colmap.py` docstring). For
+cube-map captures, leave out the sky and ground faces:
+
+```bash
+python -m salad.prepare_colmap --data-root /mnt/data/<3dgs datasets> --output-dir /mnt/data/salad_datasets/colmap \
+    --skip-image-folders up down
+python -m salad.inspect_dataset --data-root /mnt/data/salad_datasets/colmap/places.json \
+    --config salad/configs/medium.yaml --verify-sample 2000
+```
+
 ## Architecture
 
 ```
@@ -71,6 +83,7 @@ with more patches than clusters work (224x224: 196 patches, 256x224: 224, 144x25
 | `retrieval.py` | Descriptors of a retrieval set, exact search, Recall@k (training validation and evaluation) |
 | `feature_cache.py` | The cached-features format and the datasets reading it |
 | `train.py`, `evaluate.py`, `extract_features.py`, `inspect_dataset.py` | The CLIs, run as `python -m salad.<name>` from the repo root |
+| `prepare_colmap.py` | Builds a places manifest from every COLMAP scene (`sparse/` + `images/`) under `--data-root`, places by co-visibility |
 | `prepare_retrieval.py` | Builds places manifests (Pittsburgh, MSLS, combined) and SALAD-format validation sets from the retrieval datasets under `--data-root` |
 
 ## Dataset

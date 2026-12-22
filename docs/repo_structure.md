@@ -29,6 +29,7 @@ EasyDeepVO/
 │   ├── dataset.py, loss.py    Places index (manifest / GSV-Cities), split, sampler, validation sets; loss
 │   ├── retrieval.py, feature_cache.py  Descriptors, exact search and recall; the cached-features format
 │   ├── train.py, evaluate.py, extract_features.py, inspect_dataset.py  CLIs (python -m salad.<name>)
+│   ├── prepare_colmap.py      CLI: COLMAP scenes (3DGS captures) -> places manifest by co-visibility
 │   ├── prepare_retrieval.py   CLI: retrieval datasets -> places manifests + validation sets
 │   └── tests/                 pytest suite, synthetic inputs
 │
