@@ -1,14 +1,14 @@
-"""Build a SALAD places manifest and validation sets from the retrieval datasets under --data-root.
+"""Build SALAD places manifests and validation sets from the retrieval datasets under --data-root.
 
-Writes <output-dir>/places.json (format vggtmu_salad_places_v1, image_root = --data-root) and the SALAD-format
-validation sets under <output-dir>/val_sets/:
+Writes one subfolder per dataset under --output-dir, each with places.json (format vggtmu_salad_places_v1,
+image_root = --data-root) and/or val_sets/:
 
-- Pittsburgh 250k train split: (25 m spatial cell, yaw viewing direction) places; both pitch tilts kept.
-- MSLS train_val cities (cph and sf held out): (60 m GPS cell, 45-degree heading) places from database and query
-  images, capped at 400 places per city.
-- pitts30k_test: 25 m ground truth from pitts30k_test.mat.
-- msls_val: standard cph + sf validation cities, positive within 25 m and 45 degrees of heading.
-- vlp_jmw2thfloor: positives from JMW2thFloor/data.json.
+- pittsburgh/places.json: 250k train split, (25 m spatial cell, yaw viewing direction) places; both pitch tilts.
+- pittsburgh/val_sets/pitts30k_test_*.npy: 25 m ground truth from pitts30k_test.mat.
+- msls/places.json: train_val cities (cph and sf held out), 60 m GPS cell x 45-degree heading, database + query,
+  capped at 400 places per city.
+- msls/val_sets/msls_val_*.npy: standard cph + sf, positive within 25 m and 45 degrees of heading.
+- vlp/val_sets/vlp_jmw2thfloor_*.npy: positives from JMW2thFloor/data.json.
 """
 
 import argparse
@@ -135,14 +135,13 @@ def _matlab_strings(values: np.ndarray) -> list[str]:
 
 
 def _write_salad_set(val_root: Path, name: str, database: list[str], queries: list[str], positives: list) -> None:
-    directory = val_root / name
-    directory.mkdir(parents=True, exist_ok=True)
-    np.save(directory / f"{name}_dbImages.npy", np.asarray(database))
-    np.save(directory / f"{name}_qImages.npy", np.asarray(queries))
+    val_root.mkdir(parents=True, exist_ok=True)
+    np.save(val_root / f"{name}_dbImages.npy", np.asarray(database))
+    np.save(val_root / f"{name}_qImages.npy", np.asarray(queries))
     ground_truth = np.empty(len(positives), dtype=object)
     for i, positive in enumerate(positives):
         ground_truth[i] = np.asarray(positive, dtype=np.int64)
-    np.save(directory / f"{name}_gt.npy", ground_truth, allow_pickle=True)
+    np.save(val_root / f"{name}_gt.npy", ground_truth, allow_pickle=True)
     logger.info(
         "%s: %d database, %d queries, %d positives",
         name,
@@ -226,13 +225,9 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def main() -> None:
-    args = parse_args()
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-    places = _pittsburgh_places(args.data_root) + _msls_places(args.data_root)
-    path = write_places_manifest(args.output_dir, args.data_root, places)
+def _log_places(path: Path, places: list[dict]) -> None:
     counts = Counter(place["city"] for place in places)
-    images = Counter({place["city"]: 0 for place in places})
+    images = Counter()
     for place in places:
         images[place["city"]] += len(place["images"])
     logger.info(
@@ -242,10 +237,21 @@ def main() -> None:
         sum(images.values()),
         "\n".join(f"{city:<16}{counts[city]:>8} places{images[city]:>9} images" for city in sorted(counts)),
     )
-    val_root = args.output_dir / "val_sets"
-    prepare_pitts30k_test(args.data_root, val_root)
-    prepare_msls_validation(args.data_root, val_root)
-    prepare_vlp(args.data_root, val_root)
+
+
+def main() -> None:
+    args = parse_args()
+    pittsburgh_dir = args.output_dir / "pittsburgh"
+    msls_dir = args.output_dir / "msls"
+    pittsburgh_dir.mkdir(parents=True, exist_ok=True)
+    msls_dir.mkdir(parents=True, exist_ok=True)
+    pittsburgh_places = _pittsburgh_places(args.data_root)
+    _log_places(write_places_manifest(pittsburgh_dir, args.data_root, pittsburgh_places), pittsburgh_places)
+    msls_places = _msls_places(args.data_root)
+    _log_places(write_places_manifest(msls_dir, args.data_root, msls_places), msls_places)
+    prepare_pitts30k_test(args.data_root, pittsburgh_dir / "val_sets")
+    prepare_msls_validation(args.data_root, msls_dir / "val_sets")
+    prepare_vlp(args.data_root, args.output_dir / "vlp" / "val_sets")
 
 
 if __name__ == "__main__":

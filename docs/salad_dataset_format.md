@@ -5,11 +5,40 @@ Training data for the SALAD head is a list of places, each with a set of images.
 
 ## Layout
 
+Datasets are stored one per subfolder, so adding a dataset is adding a sibling folder:
+
+```
+<datasets-root>/
+├── pittsburgh/
+│   ├── places.json                  training manifest for this dataset
+│   └── val_sets/                    flat directory; files are prefixed by set name
+│       ├── pitts30k_test_dbImages.npy
+│       ├── pitts30k_test_qImages.npy
+│       └── pitts30k_test_gt.npy
+├── msls/
+│   ├── places.json
+│   └── val_sets/
+│       └── msls_val_*.npy
+├── vlp/
+│   └── val_sets/
+│       └── vlp_jmw2thfloor_*.npy
+└── example_scene/                   combined example (places.json + val_sets/)
+```
+
+A single dataset folder holds its manifest and validation sets; images can live inside it or wherever `image_root`
+points:
+
 ```
 <dataset>/
 ├── places.json            manifest
-└── images/...             optional; paths relative to image_root
+├── val_sets/              optional flat directory of SALAD-format validation files
+└── images/...             optional; paths relative to image_root (or use an absolute image_root)
 ```
+
+For example, the prepared retrieval collection at `/mnt/data/yeliu/Dev/data/retrieval/` has one subfolder per source
+dataset (`pittsburgh/`, `msls/`, `vlp/`) plus `example_scene/` with the combined manifest and all validation sets.
+Each subfolder's `places.json` is passed directly as `--data-root`; no code change is needed for another subfolder
+with the same layout.
 
 `places.json`:
 
@@ -60,7 +89,7 @@ from salad.config import TrainConfig
 from salad.dataset import PlaceBatchSampler, PlacesDataset, build_index, split_places
 
 config = TrainConfig()
-index = build_index("path/to/dataset/places.json")  # or a folder containing places.json
+index = build_index("path/to/datasets/pittsburgh/places.json")  # or a folder containing places.json
 train_labels, val_labels, split_id = split_places(index, config.internal_val_places, config.seed)
 sampler = PlaceBatchSampler(train_labels, index.place_city, config.places_per_batch, config.seed)
 dataset = PlacesDataset(index, config, augment=True)
@@ -83,17 +112,23 @@ unreadable images are replaced by another image of the place.
 The existing CLIs accept the manifest through `--data-root`:
 
 ```bash
-python -m salad.inspect_dataset --data-root /path/to/dataset/places.json --config salad/configs/medium.yaml
-python -m salad.train --config salad/configs/medium.yaml --data-root /path/to/dataset/places.json \
+python -m salad.inspect_dataset --data-root /path/to/datasets/pittsburgh/places.json \
+    --config salad/configs/medium.yaml
+python -m salad.train --config salad/configs/medium.yaml \
+    --data-root /path/to/datasets/pittsburgh/places.json \
     --output-dir output/salad/medium --device cuda
 python -m salad.extract_features --config salad/configs/medium.yaml \
-    --data-root /path/to/dataset/places.json --output-dir /data/salad_features
+    --data-root /path/to/datasets/pittsburgh/places.json --output-dir /data/salad_features
 python -m salad.evaluate --checkpoint output/salad/medium/best_r1.pt \
-    --data-root /path/to/dataset/places.json --output-dir output/salad/evaluation
+    --data-root /path/to/datasets/pittsburgh/places.json --output-dir output/salad/evaluation
 ```
 
-Validation external sets remain the SALAD `*_dbImages.npy` / `*_qImages.npy` / `*_gt.npy` format supplied with
-`--val-set NAME:IMAGE_ROOT:GROUND_TRUTH_DIR`. The feature cache records the loaded `PlacesIndex` in its `images.json`,
+To add another dataset, create a new sibling subfolder with its own `places.json` (and optional `val_sets/`) and pass
+that manifest path to `--data-root`. A combined manifest can also be kept in a folder such as `example_scene/`.
+
+Validation files use the SALAD `<NAME>_dbImages.npy` / `<NAME>_qImages.npy` / `<NAME>_gt.npy` format and can share
+one flat `val_sets/` directory, supplied with `--val-set NAME:IMAGE_ROOT:GROUND_TRUTH_DIR` (for example
+`pitts30k_test:/mnt/data/retrieval/pittsburgh:/path/to/pittsburgh/val_sets`). The feature cache records the loaded `PlacesIndex` in its `images.json`,
 so cached training works with manifest datasets too.
 
 ## Example
@@ -114,6 +149,6 @@ manifest = {
         {"key": "pittsburgh:0", "city": "pittsburgh", "images": [f"pittsburgh/images/{name}" for name in images]},
     ],
 }
-with open("/path/to/dataset/places.json", "w") as f:
+with open("/path/to/datasets/pittsburgh/places.json", "w") as f:
     json.dump(manifest, f, indent=1)
 ```
