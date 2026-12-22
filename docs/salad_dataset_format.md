@@ -96,7 +96,13 @@ Validation external sets remain the SALAD `*_dbImages.npy` / `*_qImages.npy` / `
 `--val-set NAME:IMAGE_ROOT:GROUND_TRUTH_DIR`. The feature cache records the loaded `PlacesIndex` in its `images.json`,
 so cached training works with manifest datasets too.
 
-## Example writer
+## Example
+
+A runnable synthetic example lives in [`examples/salad_places/`](../examples/salad_places/): a `places.json`
+with 2 cities and 4 places, images, a matching `config.yaml` and commands for `inspect_dataset`, `train` and direct
+dataloader loading.
+
+Example writer:
 
 ```python
 import json

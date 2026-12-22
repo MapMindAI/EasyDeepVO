@@ -201,6 +201,7 @@ def test_places_manifest_index_and_dataloader(tmp_path):
     assert index.statistics["a"].places == 2 and index.statistics["a"].kept_places == 1
     assert index.statistics["a"].kept_images == 4 and index.statistics["b"].kept_images == 4
     assert build_index(path).place_keys == index.place_keys
+    assert build_index(str(manifest_dir)).place_keys == index.place_keys
     filtered = load_place_manifest(path, cities=["b"])
     assert filtered.cities == ["b"] and filtered.place_keys == ["b:1"]
     loaded = PlacesIndex.from_json(json.loads(json.dumps(index.to_json())))

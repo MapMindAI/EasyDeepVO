@@ -1,8 +1,14 @@
-"""Build SALAD training and validation data from the retrieval datasets in /mnt/data/retrieval.
+"""Build a SALAD places manifest and validation sets from the retrieval datasets under --data-root.
 
-Writes a GSV-Cities-layout training folder (symlinked images, 20 m spatial-cell places from the Pittsburgh 250k train
-split plus 60 m cell places from MSLS train_val cities) and SALAD-format validation sets (Pitts30k test, MSLS
-validation cities, VLP JMW2thFloor).
+Writes <output-dir>/places.json (format vggtmu_salad_places_v1, image_root = --data-root) and the SALAD-format
+validation sets under <output-dir>/val_sets/:
+
+- Pittsburgh 250k train split: (25 m spatial cell, yaw viewing direction) places; both pitch tilts kept.
+- MSLS train_val cities (cph and sf held out): (60 m GPS cell, 45-degree heading) places from database and query
+  images, capped at 400 places per city.
+- pitts30k_test: 25 m ground truth from pitts30k_test.mat.
+- msls_val: standard cph + sf validation cities, positive within 25 m and 45 degrees of heading.
+- vlp_jmw2thfloor: positives from JMW2thFloor/data.json.
 """
 
 import argparse
@@ -10,144 +16,125 @@ import csv
 import json
 import os
 import pickle
-from concurrent.futures import ThreadPoolExecutor
+import re
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
 import scipy.io as sio
 
 from common.logging_utils import configure_logging, get_logger
+from vggt_mu.run_vggt_mu_onnx import IMAGE_SUFFIXES
+
+from .dataset import PLACES_MANIFEST_FORMAT
 
 logger = get_logger(__name__)
 
-IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".bmp")
-PITTSBURGH_CITY_ID = "pitt"
-PITTSBURGH_CELL_SIZE = 20.0
-MSLS_TRAIN_CITIES = ["amsterdam", "boston", "cph", "goa", "manila", "paris", "sf", "trondheim"]
-MSLS_VAL_CITIES = ["amman", "london", "nairobi", "zurich"]
+MIN_IMAGES_PER_PLACE = 4
+PITTSBURGH_CITY = "pittsburgh"
+PITTSBURGH_CELL_SIZE = 25.0
+PITTSBURGH_YAW_PATTERN = re.compile(r"_yaw(\d+)\.")
+MSLS_CITY_NAMES = ["amsterdam", "boston", "goa", "manila", "paris", "trondheim", "toronto", "helsinki"]
+MSLS_VAL_CITIES = ["cph", "sf"]
 MSLS_CELL_SIZE = 60.0
-MSLS_MAX_PLACES = 150
-CSV_FIELDS = ["place_id", "year", "month", "northdeg", "city_id", "lat", "lon", "panoid"]
+MSLS_HEADING_BIN_DEGREES = 45.0
+MSLS_HEADING_BINS = 8
+MSLS_MAX_PLACES = 400
+MSLS_POSITIVE_DISTANCE_METERS = 25.0
+MSLS_POSITIVE_HEADING_DEGREES = 45.0
 
 
-def _existing(path: Path) -> bool:
-    return path.is_file()
-
-
-def _write_csv(path: Path, rows: list[dict]) -> None:
-    with open(path, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=CSV_FIELDS)
-        writer.writeheader()
-        writer.writerows(rows)
-
-
-def _link_images(links: list[tuple[Path, Path]], rows: list[dict]) -> list[dict]:
-    with ThreadPoolExecutor(48) as pool:
-        present = list(pool.map(_existing, [source for source, _ in links]))
-    kept = []
-    for row, (source, target), ok in zip(rows, links, present):
-        if not ok:
-            continue
-        if target.exists() or target.is_symlink():
-            target.unlink()
-        target.symlink_to(source)
-        kept.append(row)
-    return kept
-
-
-def _image_row(place_id: int, city_id: str, panoid: str) -> dict:
-    return {
-        "place_id": place_id,
-        "year": 2020,
-        "month": 1,
-        "northdeg": 0,
-        "city_id": city_id,
-        "lat": 0.0,
-        "lon": 0.0,
-        "panoid": panoid,
-    }
-
-
-def prepare_pittsburgh_train(data_root: Path, gsv_root: Path) -> None:
+def _pittsburgh_places(data_root: Path) -> list[dict]:
     pittsburgh = data_root / "pittsburgh"
     meta = json.loads((pittsburgh / "meta_250k.json").read_text())
     splits = json.loads((pittsburgh / "splits_250k.json").read_text())
     identities, utm = meta["identities"], np.asarray(meta["utm"])
     indices = splits["db_train"] + splits["q_train"]
     cells = np.floor(utm[indices] / PITTSBURGH_CELL_SIZE).astype(int)
-    groups: dict[tuple[int, int], list[int]] = {}
+
+    groups: dict[tuple[int, int, int], list[str]] = {}
     for row, index in enumerate(indices):
-        groups.setdefault((int(cells[row, 0]), int(cells[row, 1])), []).append(index)
-
-    image_dir = gsv_root / "Images" / PITTSBURGH_CITY_ID
-    image_dir.mkdir(parents=True, exist_ok=True)
-    rows, links, place_id = [], [], 0
-    for cell in sorted(groups):
-        paths = [
-            relative
-            for identity in groups[cell]
-            for relative in identities[identity]
-            if relative.lower().endswith(IMAGE_SUFFIXES)
-        ]
-        if len(paths) < 4:
-            continue
-        for n, relative in enumerate(paths):
-            panoid = f"i{place_id}x{n}"
-            name = f"{PITTSBURGH_CITY_ID}_{place_id:07d}_2020_01_000_0.0_0.0_{panoid}.jpg"
-            links.append((pittsburgh / relative, image_dir / name))
-            rows.append(_image_row(place_id, PITTSBURGH_CITY_ID, panoid))
-        place_id += 1
-    kept = _link_images(links, rows)
-    frames = gsv_root / "Dataframes"
-    frames.mkdir(parents=True, exist_ok=True)
-    _write_csv(frames / f"{PITTSBURGH_CITY_ID}.csv", kept)
-    logger.info("pittsburgh train: %d places, %d images", place_id, len(kept))
-
-
-def prepare_msls_train(data_root: Path, gsv_root: Path, seed: int = 42) -> None:
-    root = data_root / "MSLS"
-    rng = np.random.default_rng(seed)
-    frames = gsv_root / "Dataframes"
-    frames.mkdir(parents=True, exist_ok=True)
-    for city in MSLS_TRAIN_CITIES:
-        city_id = f"msls{city}"
-        with open(root / "train_val" / city / "cache" / "database.pickle", "rb") as f:
-            database = [str(p) for p in pickle.load(f)]
-        meta = {}
-        with open(root / "train_val" / city / "database" / "postprocessed.csv", newline="") as f:
-            for row in csv.DictReader(f):
-                meta[row["key"]] = (float(row["easting"]), float(row["northing"]))
-        cells: dict[tuple[int, int], list[str]] = {}
-        for relative in database:
-            key = os.path.splitext(os.path.basename(relative))[0]
-            if key not in meta:
+        cell = (int(cells[row, 0]), int(cells[row, 1]))
+        for relative in identities[index]:
+            match = PITTSBURGH_YAW_PATTERN.search(os.path.basename(relative))
+            if os.path.splitext(relative)[1].lower() not in IMAGE_SUFFIXES or match is None:
                 continue
-            cell = (int(np.floor(meta[key][0] / MSLS_CELL_SIZE)), int(np.floor(meta[key][1] / MSLS_CELL_SIZE)))
-            cells.setdefault(cell, []).append(relative)
-        usable = sorted(cell for cell, images in cells.items() if len(images) >= 4)
+            groups.setdefault((*cell, int(match.group(1))), []).append(f"pittsburgh/{relative}")
+
+    places = []
+    for cell_x, cell_y, yaw in sorted(groups):
+        images = sorted(set(groups[(cell_x, cell_y, yaw)]))
+        if len(images) < MIN_IMAGES_PER_PLACE:
+            continue
+        places.append(
+            {
+                "key": f"{PITTSBURGH_CITY}:cell_{cell_x}_{cell_y}:yaw{yaw}",
+                "city": PITTSBURGH_CITY,
+                "images": images,
+            }
+        )
+    return places
+
+
+def _msls_metadata(city_root: Path, kind: str) -> tuple[dict[str, tuple[float, float]], dict[str, float]]:
+    positions, headings = {}, {}
+    with open(city_root / kind / "postprocessed.csv", newline="") as f:
+        for row in csv.DictReader(f):
+            positions[row["key"]] = (float(row["easting"]), float(row["northing"]))
+    with open(city_root / kind / "raw.csv", newline="") as f:
+        for row in csv.DictReader(f):
+            if row["ca"] not in ("", "NA"):
+                headings[row["key"]] = float(row["ca"])
+    return positions, headings
+
+
+def _msls_paths(city_root: Path, kind: str) -> list[str]:
+    with open(city_root / "cache" / f"{kind}.pickle", "rb") as f:
+        return [str(path) for path in pickle.load(f)]
+
+
+def _msls_records(data_root: Path, city: str, include_query: bool) -> list[tuple[str, float, float, float]]:
+    city_root = data_root / "MSLS" / "train_val" / city
+    records = []
+    for kind in ["database", "query"] if include_query else ["database"]:
+        positions, headings = _msls_metadata(city_root, kind)
+        for relative in _msls_paths(city_root, kind):
+            key = os.path.splitext(os.path.basename(relative))[0]
+            if key in positions and key in headings:
+                easting, northing = positions[key]
+                records.append((f"MSLS/{relative}", easting, northing, headings[key]))
+    return records
+
+
+def _msls_places(data_root: Path, seed: int = 42) -> list[dict]:
+    rng = np.random.default_rng(seed)
+    places = []
+    for city in MSLS_CITY_NAMES:
+        groups: dict[tuple[int, int, int], list[str]] = {}
+        for relative, easting, northing, heading in _msls_records(data_root, city, include_query=True):
+            cell = (int(np.floor(easting / MSLS_CELL_SIZE)), int(np.floor(northing / MSLS_CELL_SIZE)))
+            heading_bin = int(np.floor(heading / MSLS_HEADING_BIN_DEGREES)) % MSLS_HEADING_BINS
+            groups.setdefault((*cell, heading_bin), []).append(relative)
+        usable = sorted(key for key, images in groups.items() if len(set(images)) >= MIN_IMAGES_PER_PLACE)
         if len(usable) > MSLS_MAX_PLACES:
             usable = [usable[i] for i in sorted(rng.choice(len(usable), MSLS_MAX_PLACES, replace=False))]
-        image_dir = gsv_root / "Images" / city_id
-        image_dir.mkdir(parents=True, exist_ok=True)
-        rows, links = [], []
-        for place_id, cell in enumerate(usable):
-            for n, relative in enumerate(sorted(cells[cell])):
-                panoid = f"i{place_id}x{n}"
-                name = f"{city_id}_{place_id:07d}_2020_01_000_0.0_0.0_{panoid}.jpg"
-                links.append((root / relative, image_dir / name))
-                rows.append(_image_row(place_id, city_id, panoid))
-        kept = _link_images(links, rows)
-        _write_csv(frames / f"{city_id}.csv", kept)
-        logger.info("msls %s: %d places, %d images", city, len(usable), len(kept))
+        for cell_x, cell_y, heading_bin in usable:
+            images = sorted(set(groups[(cell_x, cell_y, heading_bin)]))
+            places.append(
+                {
+                    "key": f"msls:{city}:cell_{cell_x}_{cell_y}:heading{heading_bin}",
+                    "city": city,
+                    "images": images,
+                }
+            )
+    return places
 
 
 def _matlab_strings(values: np.ndarray) -> list[str]:
     return [str(x[0]) if isinstance(x, np.ndarray) else str(x) for x in values.ravel()]
 
 
-def _write_salad_set(
-    val_root: Path, name: str, database: list[str], queries: list[str], positives: list
-) -> None:
+def _write_salad_set(val_root: Path, name: str, database: list[str], queries: list[str], positives: list) -> None:
     directory = val_root / name
     directory.mkdir(parents=True, exist_ok=True)
     np.save(directory / f"{name}_dbImages.npy", np.asarray(database))
@@ -181,18 +168,39 @@ def prepare_pitts30k_test(data_root: Path, val_root: Path) -> None:
 
 def prepare_msls_validation(data_root: Path, val_root: Path) -> None:
     database, queries, positives = [], [], []
+    dropped = 0
     for city in MSLS_VAL_CITIES:
-        cache = data_root / "MSLS" / "train_val" / city / "cache"
-        with open(cache / "database.pickle", "rb") as f:
-            city_database = [str(p) for p in pickle.load(f)]
-        with open(cache / "query.pickle", "rb") as f:
-            city_queries = [str(p) for p in pickle.load(f)]
-        with open(cache / "query_postive.pickle", "rb") as f:
-            city_positives = pickle.load(f)
+        city_root = data_root / "MSLS" / "train_val" / city
         offset = len(database)
-        database += city_database
-        queries += city_queries
-        positives += [np.asarray(p, dtype=np.int64) + offset for p in city_positives]
+        db_position, db_heading = _msls_metadata(city_root, "database")
+        city_database = []
+        for relative in _msls_paths(city_root, "database"):
+            key = os.path.splitext(os.path.basename(relative))[0]
+            if key in db_position and key in db_heading:
+                city_database.append((relative, *db_position[key], db_heading[key]))
+        database += [relative for relative, *_ in city_database]
+        database_xy = np.array([[x, y] for _, x, y, _ in city_database])
+        database_headings = np.array([heading for *_, heading in city_database])
+        q_position, q_heading = _msls_metadata(city_root, "query")
+        for relative in _msls_paths(city_root, "query"):
+            key = os.path.splitext(os.path.basename(relative))[0]
+            if key not in q_position or key not in q_heading:
+                continue
+            x, y = q_position[key]
+            heading = q_heading[key]
+            distance2 = ((database_xy - np.array([x, y])) ** 2).sum(1)
+            heading_difference = np.abs((database_headings - heading + 180.0) % 360.0 - 180.0)
+            matching = np.flatnonzero(
+                (distance2 <= MSLS_POSITIVE_DISTANCE_METERS**2)
+                & (heading_difference <= MSLS_POSITIVE_HEADING_DEGREES)
+            )
+            if len(matching):
+                queries.append(relative)
+                positives.append(matching + offset)
+            else:
+                dropped += 1
+    if dropped:
+        logger.warning("msls_val: dropped %d queries without a positive within 25 m and 45 degrees", dropped)
     _write_salad_set(val_root, "msls_val", database, queries, positives)
 
 
@@ -204,19 +212,37 @@ def prepare_vlp(data_root: Path, val_root: Path, name: str = "vlp_jmw2thfloor", 
     _write_salad_set(val_root, name, database, queries, positives)
 
 
+def write_places_manifest(output_dir: Path, data_root: Path, places: list[dict]) -> Path:
+    path = output_dir / "places.json"
+    manifest = {"format": PLACES_MANIFEST_FORMAT, "image_root": str(data_root.resolve()), "places": places}
+    path.write_text(json.dumps(manifest, indent=1))
+    return path
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--data-root", type=Path, default=Path("/mnt/data/retrieval"))
-    parser.add_argument("--output-dir", type=Path, required=True, help="Writes gsv/ and val_sets/ under it")
+    parser.add_argument("--data-root", type=Path, required=True)
+    parser.add_argument("--output-dir", type=Path, required=True, help="Writes places.json and val_sets/ under it")
     return parser.parse_args()
 
 
 def main() -> None:
     args = parse_args()
-    gsv_root = args.output_dir / "gsv"
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    places = _pittsburgh_places(args.data_root) + _msls_places(args.data_root)
+    path = write_places_manifest(args.output_dir, args.data_root, places)
+    counts = Counter(place["city"] for place in places)
+    images = Counter({place["city"]: 0 for place in places})
+    for place in places:
+        images[place["city"]] += len(place["images"])
+    logger.info(
+        "wrote %s: %d places, %d images\n%s",
+        path,
+        len(places),
+        sum(images.values()),
+        "\n".join(f"{city:<16}{counts[city]:>8} places{images[city]:>9} images" for city in sorted(counts)),
+    )
     val_root = args.output_dir / "val_sets"
-    prepare_pittsburgh_train(args.data_root, gsv_root)
-    prepare_msls_train(args.data_root, gsv_root)
     prepare_pitts30k_test(args.data_root, val_root)
     prepare_msls_validation(args.data_root, val_root)
     prepare_vlp(args.data_root, val_root)

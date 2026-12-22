@@ -111,9 +111,10 @@ def file_key(name: str, city_id: str) -> tuple[int, int, int, str] | None:
 
 
 def load_place_manifest(
-    path: Path, cities: list[str] | None = None, min_images_per_place: int = 4
+    path: Path | str, cities: list[str] | None = None, min_images_per_place: int = 4
 ) -> PlacesIndex:
     """Read a places.json manifest (format vggtmu_salad_places_v1) into a PlacesIndex."""
+    path = Path(path)
     values = json.loads(path.read_text())
     if not isinstance(values, dict) or values.get("format") != PLACES_MANIFEST_FORMAT:
         raise ValueError(f"{path} is not a {PLACES_MANIFEST_FORMAT} places manifest")
@@ -168,8 +169,9 @@ def load_place_manifest(
     return index
 
 
-def build_index(root: Path, cities: list[str] | None = None, min_images_per_place: int = 4) -> PlacesIndex:
+def build_index(root: Path | str, cities: list[str] | None = None, min_images_per_place: int = 4) -> PlacesIndex:
     """Build the places index from a places.json manifest (file or folder holding it) or a GSV-Cities folder."""
+    root = Path(root)
     if root.is_file():
         return load_place_manifest(root, cities, min_images_per_place)
     if (root / PLACES_MANIFEST_NAME).is_file():
