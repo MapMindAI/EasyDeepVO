@@ -2,9 +2,11 @@
 
 Usage: [salad/README.md](../salad/README.md).
 
-## Status (2026-12-21)
+## Status (2026-12-22)
 
-Code complete, **not trained**. No optimizer step has run; Recall@k of a trained head is unknown.
+First cloud run done on Pittsburgh + MSLS (no GSV-Cities): SALAD beats the frozen-encoder baselines, but stays far
+below published SALAD (about 92 R@1 on Pitts30k). Training places were rebuilt (`prepare_retrieval.py`); retraining
+on them is next.
 
 | Date | Step | Result |
 | --- | --- | --- |
@@ -15,12 +17,16 @@ Code complete, **not trained**. No optimizer step has run; Recall@k of a trained
 | 2026-12-21 | Feature cache | Extraction resumes per shard with identical bytes; split from the cache equals the split from images. 183 GB for GSV-Cities at 256x224 |
 | 2026-12-21 | Map frame selection | The 9 existing strategies pick the same frames as `master` (810 calls); 3-query benchmark identical to `master` with and without `--salad-checkpoint`; SALAD head 3.2 ms per image |
 | 2026-12-21 | Tests | 53 passed in `salad/tests`, 7 in `common/tests` |
+| 2026-12-22 | First training run (A100, medium, 24 epochs, 9 min, 1.1 GiB): 3,330 places / 113k images, Pittsburgh 250k train in 20 m cells with all 24 views of a panorama per place, 8 MSLS cities in 60 m cells without heading | R@1 (best baseline E0–E2 → SALAD): internal 74.0 → 92.0, Pitts30k-test 58.2 → 61.8, MSLS 4 cities (10 m positives, not standard) 10.7 → 17.9. Likely limits: places mixing opposite viewing directions, little data, the portrait 256x224 crop of landscape images. No Pittsburgh leakage (nearest training image 77 m from any test image). VLP R@1 about 8.5% for every method with R@5 about 99%: probably ground truth missing near-duplicates, unverified |
+| 2026-12-22 | Places manifest (`places.json`) and new `prepare_retrieval.py` | Pittsburgh: 25 m cell x yaw (14,484 places, 87k images; sampled places show one scene). MSLS: 25 m cell x 45-degree heading, database + query, all 21 train_val cities but cph and sf (107k places, 1.12M images; boston places span 22 m median). Combined: 121,547 places, 1.2M images, 2010 batches per epoch; a feature cache would take about 415 GB. MSLS-val: the official cph + sf lists (18,871 database, 738 of 740 queries), positives within 25 m and 45 degrees |
 
 ## Next steps
 
-1. Get GSV-Cities onto the cloud machine; `python -m salad.inspect_dataset --verify-images` (the CSV and file naming
-   were checked against the official code, not the real download).
-2. Train medium on an A100 (`python -m salad.train --config salad/configs/medium.yaml`); throughput is unmeasured,
-   data loading is the likely bottleneck (16+ workers, local disk).
-3. Evaluate E0–E5 on the internal split, MSLS-val and Pitts30k (`python -m salad.evaluate`).
-4. Run `benchmark_map_selection.py` with `--salad-checkpoint` against `retrieval` / `retrieval_near`; results to the wiki.
+1. Retrain medium on `combined/places.json` (default 4 epochs, `internal_val_places` 1000); choose the checkpoint on
+   internal validation, not on the test sets.
+2. Evaluate on Pitts30k-test and MSLS-val (also with SALAD's own `msls_val` ground truth, for comparison with
+   published numbers); compare the baselines at a landscape size (e.g. 224x288) to measure the crop's cost.
+3. Check VLP's top-1 matches against its ground truth.
+4. GSV-Cities, if it becomes available: `python -m salad.inspect_dataset --verify-images` first (the CSV and file
+   naming were checked against the official code only).
+5. Run `benchmark_map_selection.py` with `--salad-checkpoint` against `retrieval` / `retrieval_near`; results to the wiki.

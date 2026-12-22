@@ -58,7 +58,7 @@ with more patches than clusters work (224x224: 196 patches, 256x224: 224, 144x25
 | `retrieval.py` | Descriptors of a retrieval set, exact search, Recall@k (training validation and evaluation) |
 | `feature_cache.py` | The cached-features format and the datasets reading it |
 | `train.py`, `evaluate.py`, `extract_features.py`, `inspect_dataset.py` | The CLIs, run as `python -m salad.<name>` from the repo root |
-| `prepare_retrieval.py` | Builds a GSV-Cities-layout training folder and SALAD-format validation sets from the retrieval datasets under `--data-root` |
+| `prepare_retrieval.py` | Builds places manifests (Pittsburgh, MSLS, combined) and SALAD-format validation sets from the retrieval datasets under `--data-root` |
 
 ## Dataset
 

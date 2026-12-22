@@ -22,7 +22,7 @@ Datasets are stored one per subfolder, so adding a dataset is adding a sibling f
 ├── vlp/
 │   └── val_sets/
 │       └── vlp_jmw2thfloor_*.npy
-└── example_scene/                   combined example (places.json + val_sets/)
+└── combined/                        Pittsburgh + MSLS places in one places.json, every validation set
 ```
 
 A single dataset folder holds its manifest and validation sets; images can live inside it or wherever `image_root`
@@ -35,10 +35,9 @@ points:
 └── images/...             optional; paths relative to image_root (or use an absolute image_root)
 ```
 
-For example, the prepared retrieval collection at `/mnt/data/yeliu/Dev/data/retrieval/` has one subfolder per source
-dataset (`pittsburgh/`, `msls/`, `vlp/`) plus `example_scene/` with the combined manifest and all validation sets.
-Each subfolder's `places.json` is passed directly as `--data-root`; no code change is needed for another subfolder
-with the same layout.
+`python -m salad.prepare_retrieval --data-root <retrieval datasets> --output-dir <datasets-root>` writes this layout
+from Pittsburgh, MSLS and VLP (see its docstring for how places are formed); its manifests store `image_root`
+relative to the manifest. Each subfolder's `places.json` is passed directly as `--data-root`.
 
 `places.json`:
 
@@ -124,11 +123,11 @@ python -m salad.evaluate --checkpoint output/salad/medium/best_r1.pt \
 ```
 
 To add another dataset, create a new sibling subfolder with its own `places.json` (and optional `val_sets/`) and pass
-that manifest path to `--data-root`. A combined manifest can also be kept in a folder such as `example_scene/`.
+that manifest path to `--data-root`; to train on several datasets, list their places in one manifest as in `combined/`.
 
 Validation files use the SALAD `<NAME>_dbImages.npy` / `<NAME>_qImages.npy` / `<NAME>_gt.npy` format and can share
 one flat `val_sets/` directory, supplied with `--val-set NAME:IMAGE_ROOT:GROUND_TRUTH_DIR` (for example
-`pitts30k_test:/mnt/data/retrieval/pittsburgh:/path/to/pittsburgh/val_sets`). The feature cache records the loaded `PlacesIndex` in its `images.json`,
+`pitts30k_test:/path/to/retrieval/pittsburgh:/path/to/datasets/pittsburgh/val_sets`). The feature cache records the loaded `PlacesIndex` in its `images.json`,
 so cached training works with manifest datasets too.
 
 ## Example

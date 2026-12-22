@@ -288,7 +288,7 @@ def internal_val_set(index: PlacesIndex, val_labels: np.ndarray) -> RetrievalSet
         database_labels += [label] * (len(paths) - 1)
     database_labels = np.array(database_labels)
     positives = [np.flatnonzero(database_labels == label) for label in query_labels]
-    return RetrievalSet("gsv_val", database, queries, positives)
+    return RetrievalSet("internal_val", database, queries, positives)
 
 
 def write_split_manifest(path: Path, index: PlacesIndex, val_labels: np.ndarray, split_id: str) -> None:

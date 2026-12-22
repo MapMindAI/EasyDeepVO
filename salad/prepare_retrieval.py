@@ -1,14 +1,15 @@
 """Build SALAD places manifests and validation sets from the retrieval datasets under --data-root.
 
 Writes one subfolder per dataset under --output-dir, each with places.json (format vggtmu_salad_places_v1,
-image_root = --data-root) and/or val_sets/:
+image_root = --data-root relative to the manifest) and/or val_sets/:
 
 - pittsburgh/places.json: 250k train split, (25 m spatial cell, yaw viewing direction) places; both pitch tilts.
 - pittsburgh/val_sets/pitts30k_test_*.npy: 25 m ground truth from pitts30k_test.mat.
-- msls/places.json: train_val cities (cph and sf held out), 60 m GPS cell x 45-degree heading, database + query,
-  capped at 400 places per city.
-- msls/val_sets/msls_val_*.npy: standard cph + sf, positive within 25 m and 45 degrees of heading.
+- msls/places.json: every train_val city but cph and sf, (25 m GPS cell, 45-degree heading) places, database + query.
+- msls/val_sets/msls_val_*.npy: cph + sf (the cache lists equal the official val_db / val_query lists), positive
+  within 25 m and 45 degrees of heading.
 - vlp/val_sets/vlp_jmw2thfloor_*.npy: positives from JMW2thFloor/data.json.
+- combined/: the Pittsburgh and MSLS places in one places.json, and every validation set.
 """
 
 import argparse
@@ -17,6 +18,7 @@ import json
 import os
 import pickle
 import re
+import shutil
 from collections import Counter
 from pathlib import Path
 
@@ -34,12 +36,10 @@ MIN_IMAGES_PER_PLACE = 4
 PITTSBURGH_CITY = "pittsburgh"
 PITTSBURGH_CELL_SIZE = 25.0
 PITTSBURGH_YAW_PATTERN = re.compile(r"_yaw(\d+)\.")
-MSLS_CITY_NAMES = ["amsterdam", "boston", "goa", "manila", "paris", "trondheim", "toronto", "helsinki"]
 MSLS_VAL_CITIES = ["cph", "sf"]
-MSLS_CELL_SIZE = 60.0
+MSLS_CELL_SIZE = 25.0
 MSLS_HEADING_BIN_DEGREES = 45.0
 MSLS_HEADING_BINS = 8
-MSLS_MAX_PLACES = 400
 MSLS_POSITIVE_DISTANCE_METERS = 25.0
 MSLS_POSITIVE_HEADING_DEGREES = 45.0
 
@@ -106,18 +106,20 @@ def _msls_records(data_root: Path, city: str, include_query: bool) -> list[tuple
     return records
 
 
-def _msls_places(data_root: Path, seed: int = 42) -> list[dict]:
-    rng = np.random.default_rng(seed)
+def _msls_train_cities(data_root: Path) -> list[str]:
+    train_val = data_root / "MSLS" / "train_val"
+    return sorted(path.name for path in train_val.iterdir() if path.is_dir() and path.name not in MSLS_VAL_CITIES)
+
+
+def _msls_places(data_root: Path) -> list[dict]:
     places = []
-    for city in MSLS_CITY_NAMES:
+    for city in _msls_train_cities(data_root):
         groups: dict[tuple[int, int, int], list[str]] = {}
         for relative, easting, northing, heading in _msls_records(data_root, city, include_query=True):
             cell = (int(np.floor(easting / MSLS_CELL_SIZE)), int(np.floor(northing / MSLS_CELL_SIZE)))
             heading_bin = int(np.floor(heading / MSLS_HEADING_BIN_DEGREES)) % MSLS_HEADING_BINS
             groups.setdefault((*cell, heading_bin), []).append(relative)
         usable = sorted(key for key, images in groups.items() if len(set(images)) >= MIN_IMAGES_PER_PLACE)
-        if len(usable) > MSLS_MAX_PLACES:
-            usable = [usable[i] for i in sorted(rng.choice(len(usable), MSLS_MAX_PLACES, replace=False))]
         for cell_x, cell_y, heading_bin in usable:
             images = sorted(set(groups[(cell_x, cell_y, heading_bin)]))
             places.append(
@@ -190,8 +192,7 @@ def prepare_msls_validation(data_root: Path, val_root: Path) -> None:
             distance2 = ((database_xy - np.array([x, y])) ** 2).sum(1)
             heading_difference = np.abs((database_headings - heading + 180.0) % 360.0 - 180.0)
             matching = np.flatnonzero(
-                (distance2 <= MSLS_POSITIVE_DISTANCE_METERS**2)
-                & (heading_difference <= MSLS_POSITIVE_HEADING_DEGREES)
+                (distance2 <= MSLS_POSITIVE_DISTANCE_METERS**2) & (heading_difference <= MSLS_POSITIVE_HEADING_DEGREES)
             )
             if len(matching):
                 queries.append(relative)
@@ -211,20 +212,6 @@ def prepare_vlp(data_root: Path, val_root: Path, name: str = "vlp_jmw2thfloor", 
     _write_salad_set(val_root, name, database, queries, positives)
 
 
-def write_places_manifest(output_dir: Path, data_root: Path, places: list[dict]) -> Path:
-    path = output_dir / "places.json"
-    manifest = {"format": PLACES_MANIFEST_FORMAT, "image_root": str(data_root.resolve()), "places": places}
-    path.write_text(json.dumps(manifest, indent=1))
-    return path
-
-
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--data-root", type=Path, required=True)
-    parser.add_argument("--output-dir", type=Path, required=True, help="Writes places.json and val_sets/ under it")
-    return parser.parse_args()
-
-
 def _log_places(path: Path, places: list[dict]) -> None:
     counts = Counter(place["city"] for place in places)
     images = Counter()
@@ -239,19 +226,40 @@ def _log_places(path: Path, places: list[dict]) -> None:
     )
 
 
+def write_places_manifest(output_dir: Path, data_root: Path, places: list[dict]) -> Path:
+    """Relative image_root, so the manifest loads wherever data root and output keep their relative position."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    path = output_dir / "places.json"
+    image_root = os.path.relpath(data_root.resolve(), output_dir.resolve())
+    manifest = {"format": PLACES_MANIFEST_FORMAT, "image_root": image_root, "places": places}
+    path.write_text(json.dumps(manifest, indent=1))
+    _log_places(path, places)
+    return path
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--data-root", type=Path, required=True)
+    parser.add_argument("--output-dir", type=Path, required=True, help="Writes places.json and val_sets/ under it")
+    return parser.parse_args()
+
+
 def main() -> None:
     args = parse_args()
-    pittsburgh_dir = args.output_dir / "pittsburgh"
-    msls_dir = args.output_dir / "msls"
-    pittsburgh_dir.mkdir(parents=True, exist_ok=True)
-    msls_dir.mkdir(parents=True, exist_ok=True)
+    output = args.output_dir
     pittsburgh_places = _pittsburgh_places(args.data_root)
-    _log_places(write_places_manifest(pittsburgh_dir, args.data_root, pittsburgh_places), pittsburgh_places)
+    write_places_manifest(output / "pittsburgh", args.data_root, pittsburgh_places)
     msls_places = _msls_places(args.data_root)
-    _log_places(write_places_manifest(msls_dir, args.data_root, msls_places), msls_places)
-    prepare_pitts30k_test(args.data_root, pittsburgh_dir / "val_sets")
-    prepare_msls_validation(args.data_root, msls_dir / "val_sets")
-    prepare_vlp(args.data_root, args.output_dir / "vlp" / "val_sets")
+    write_places_manifest(output / "msls", args.data_root, msls_places)
+    write_places_manifest(output / "combined", args.data_root, pittsburgh_places + msls_places)
+    prepare_pitts30k_test(args.data_root, output / "pittsburgh" / "val_sets")
+    prepare_msls_validation(args.data_root, output / "msls" / "val_sets")
+    prepare_vlp(args.data_root, output / "vlp" / "val_sets")
+    combined_val = output / "combined" / "val_sets"
+    combined_val.mkdir(parents=True, exist_ok=True)
+    for dataset in ("pittsburgh", "msls", "vlp"):
+        for path in (output / dataset / "val_sets").glob("*.npy"):
+            shutil.copy2(path, combined_val / path.name)
 
 
 if __name__ == "__main__":
