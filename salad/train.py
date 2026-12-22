@@ -29,7 +29,8 @@ from torch.utils.tensorboard import SummaryWriter
 from common.logging_utils import configure_logging, get_logger
 
 from .config import TrainConfig, load_config
-from .dataset import (
+from .dataset.feature_cache import CachedImages, CachedPlaces, FeatureCache
+from .dataset.places import (
     PlaceBatchSampler,
     PlacesDataset,
     build_index,
@@ -41,11 +42,10 @@ from .dataset import (
     worker_init,
     write_split_manifest,
 )
-from .encoder import EncoderFeatures, SharedEncoder, autocast, encoder_identifier
-from .feature_cache import CachedImages, CachedPlaces, FeatureCache
-from .head import SaladHead
-from .loss import MetricLoss, pair_statistics
-from .model import CHECKPOINT_FORMAT, load_vggtmu
+from .model.checkpoint import CHECKPOINT_FORMAT, load_vggtmu
+from .model.encoder import EncoderFeatures, SharedEncoder, autocast, encoder_identifier
+from .model.head import SaladHead
+from .model.loss import MetricLoss, pair_statistics
 from .retrieval import RECALL_AT, evaluate_set, image_features
 
 logger = get_logger(__name__)

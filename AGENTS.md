@@ -87,8 +87,8 @@ than claiming it is verified.
   quote style.
 - **Imports work two ways**. Modules use a `try: from .x import ...` / `except ImportError: from x import ...`
   pattern so a file runs both as a package member and as a script. Keep that pattern when adding imports.
-  Exception: `salad/` is a package run with `python -m salad.<name>` from the repo root; it imports `vggt_mu.*`
-  and `common.*` absolutely, so the repo root must be on `sys.path`.
+  Exception: `salad/` is a package (subpackages `model/`, `dataset/`) run with `python -m salad.<module>` from the
+  repo root; it imports `vggt_mu.*` and `common.*` absolutely, so the repo root must be on `sys.path`.
 - **Logging**: use `get_logger(__name__)` from `common.logging_utils`; call `configure_logging()` only in
   `__main__` blocks. No `print`.
 - **Pose conventions**: pose names always carry the direction suffix (`_c2w`, `_w2c`). Intrinsics are 3x3 `K` in

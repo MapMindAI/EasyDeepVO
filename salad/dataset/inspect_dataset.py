@@ -14,8 +14,8 @@ import numpy as np
 
 from common.logging_utils import configure_logging, get_logger
 
-from .config import load_config
-from .dataset import PlaceBatchSampler, build_index, log_statistics, split_places
+from ..config import load_config
+from .places import PlaceBatchSampler, build_index, log_statistics, split_places
 
 logger = get_logger(__name__)
 

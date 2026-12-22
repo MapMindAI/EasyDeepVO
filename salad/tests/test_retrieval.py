@@ -2,10 +2,10 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from salad.dataset import RetrievalSet
-from salad.encoder import EncoderFeatures
+from salad.dataset.places import RetrievalSet
+from salad.model.encoder import EncoderFeatures
 from salad.retrieval import baseline_descriptors, evaluate_set, recalls, search
-from salad.head import SaladConfig, SaladHead
+from salad.model.head import SaladConfig, SaladHead
 
 
 def test_chunked_search_is_exact():

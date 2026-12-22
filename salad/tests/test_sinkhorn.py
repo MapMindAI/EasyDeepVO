@@ -3,7 +3,7 @@ import math
 import pytest
 import torch
 
-from salad.head import log_sinkhorn
+from salad.model.head import log_sinkhorn
 
 
 def scores(batch: int = 2, clusters: int = 8, patches: int = 50) -> torch.Tensor:

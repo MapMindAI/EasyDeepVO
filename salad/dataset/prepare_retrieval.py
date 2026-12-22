@@ -28,7 +28,7 @@ import scipy.io as sio
 from common.logging_utils import configure_logging, get_logger
 from vggt_mu.run_vggt_mu_onnx import IMAGE_SUFFIXES
 
-from .dataset import PLACES_MANIFEST_FORMAT
+from .places import PLACES_MANIFEST_FORMAT
 
 logger = get_logger(__name__)
 

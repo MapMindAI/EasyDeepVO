@@ -4,8 +4,8 @@ import pytest
 import torch
 
 from salad.config import TrainConfig
-from salad.head import PRESETS, SaladHead
-from salad.model import CHECKPOINT_FORMAT, load_head
+from salad.model.head import PRESETS, SaladHead
+from salad.model.checkpoint import CHECKPOINT_FORMAT, load_head
 
 pytest.importorskip("pytorch_metric_learning")  # train.py imports loss.py
 from salad.train import restore_rng_states, rng_states, save_checkpoint  # noqa: E402

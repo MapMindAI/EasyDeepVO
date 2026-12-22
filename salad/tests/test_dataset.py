@@ -9,7 +9,7 @@ from torch.utils.data import DataLoader
 
 from vggt_mu.run_vggt_mu_onnx import center_crop_resize
 from salad.config import TrainConfig
-from salad.dataset import (
+from salad.dataset.places import (
     PLACES_MANIFEST_FORMAT,
     PlaceBatchSampler,
     PlacesDataset,

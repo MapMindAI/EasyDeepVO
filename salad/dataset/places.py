@@ -30,7 +30,7 @@ from common.logging_utils import get_logger
 
 from vggt_mu.run_vggt_mu_onnx import IMAGE_SUFFIXES, center_crop_resize
 
-from .config import TrainConfig
+from ..config import TrainConfig
 
 logger = get_logger(__name__)
 

@@ -18,12 +18,12 @@ import torch
 
 from common.logging_utils import configure_logging, get_logger
 
-from .config import load_config
-from .dataset import build_index, log_statistics
-from .encoder import SharedEncoder, encoder_identifier
+from ..config import load_config
+from ..model.checkpoint import load_vggtmu
+from ..model.encoder import SharedEncoder, encoder_identifier
+from ..retrieval import image_features
 from .feature_cache import CACHE_FORMAT, EMBED_DIM, cache_bytes, cache_key, shard_paths
-from .model import load_vggtmu
-from .retrieval import image_features
+from .places import build_index, log_statistics
 
 logger = get_logger(__name__)
 

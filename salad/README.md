@@ -12,7 +12,7 @@ pip install -r requirement.txt -r salad/requirements.txt
 git clone https://github.com/davnords/vggt-mu && export PYTHONPATH=$PWD/vggt-mu/src
 python -c "from vggtmu import VGGTMu; VGGTMu.from_pretrained()"     # caches the weights in ~/.cache/torch/hub
 kaggle datasets download -d amaralibey/gsv-cities && unzip -q gsv-cities.zip -d /data/GSV-Cities
-python -m salad.inspect_dataset --data-root /data/GSV-Cities --config salad/configs/medium.yaml
+python -m salad.dataset.inspect_dataset --data-root /data/GSV-Cities --config salad/configs/medium.yaml
 python -m salad.train --config salad/configs/medium.yaml --data-root /data/GSV-Cities \
     --output-dir output/salad/medium --device cuda
 ```
@@ -24,8 +24,8 @@ the runnable example in `examples/salad_places/`. `inspect_dataset` rejects a fo
 Without GSV-Cities, train from images on Pittsburgh + MSLS (1.2M images; a feature cache would need about 415 GB):
 
 ```bash
-python -m salad.prepare_retrieval --data-root /mnt/data/retrieval --output-dir /mnt/data/salad_datasets
-python -m salad.inspect_dataset --data-root /mnt/data/salad_datasets/combined/places.json \
+python -m salad.dataset.prepare_retrieval --data-root /mnt/data/retrieval --output-dir /mnt/data/salad_datasets
+python -m salad.dataset.inspect_dataset --data-root /mnt/data/salad_datasets/combined/places.json \
     --config salad/configs/medium.yaml --verify-sample 2000
 VAL=/mnt/data/salad_datasets/combined/val_sets
 python -m salad.train --config salad/configs/medium.yaml \
@@ -37,15 +37,15 @@ python -m salad.train --config salad/configs/medium.yaml \
 COLMAP reconstructions (e.g. 3D Gaussian Splatting captures) become training places too: every folder under
 `--data-root` with `sparse/0/images.bin` (or `images.txt`, or `sparse/` directly) and `images/` is one city, and
 places are images sharing COLMAP 3D points, at least 2 median camera steps or 30 degrees apart so consecutive
-frames do not make near-duplicate positives (no metric scale needed; see the `prepare_colmap.py` docstring). A scene
+frames do not make near-duplicate positives (no metric scale needed; see the `dataset/prepare_colmap.py` docstring). A scene
 that mostly repeats the images of a larger one (the same capture processed twice) is dropped with a warning, so the
 same spot is not its own false negative; `--exclude-scenes` leaves out scenes by pattern. For cube-map captures,
 leave out the sky and ground faces:
 
 ```bash
-python -m salad.prepare_colmap --data-root /mnt/data/<3dgs datasets> --output-dir /mnt/data/salad_datasets/colmap \
+python -m salad.dataset.prepare_colmap --data-root /mnt/data/<3dgs datasets> --output-dir /mnt/data/salad_datasets/colmap \
     --skip-image-folders up down --exclude-scenes '*_wrong_stereo_extrinsic'
-python -m salad.inspect_dataset --data-root /mnt/data/salad_datasets/colmap/places.json \
+python -m salad.dataset.inspect_dataset --data-root /mnt/data/salad_datasets/colmap/places.json \
     --config salad/configs/medium.yaml --verify-sample 2000
 ```
 
@@ -77,17 +77,18 @@ with more patches than clusters work (224x224: 196 patches, 256x224: 224, 144x25
 
 | File | What it does |
 | --- | --- |
-| `encoder.py` | `SharedEncoder`: the frozen VGGT-μ, the DINOv3 tokens before `encoder_proj`, and the pose tokens from them |
-| `head.py` | `SaladHead`, `log_sinkhorn`, the three presets |
-| `model.py` | Loading VGGT-μ (EasyDeepVO's `load_model`) and a head from a checkpoint |
 | `config.py` | `TrainConfig`, the fields of `configs/*.yaml` |
-| `dataset.py` | Places index (places.json manifest or GSV-Cities), place split, in-city batch sampler, image loading, external validation sets |
-| `loss.py` | Multi-similarity loss and miner (pytorch-metric-learning), mined-pair statistics |
 | `retrieval.py` | Descriptors of a retrieval set, exact search, Recall@k (training validation and evaluation) |
-| `feature_cache.py` | The cached-features format and the datasets reading it |
-| `train.py`, `evaluate.py`, `extract_features.py`, `inspect_dataset.py` | The CLIs, run as `python -m salad.<name>` from the repo root |
-| `prepare_colmap.py` | Builds a places manifest from every COLMAP scene (`sparse/` + `images/`) under `--data-root`, places by co-visibility |
-| `prepare_retrieval.py` | Builds places manifests (Pittsburgh, MSLS, combined) and SALAD-format validation sets from the retrieval datasets under `--data-root` |
+| `train.py`, `evaluate.py` | The training and evaluation CLIs (`python -m salad.train`, `python -m salad.evaluate`) |
+| `model/encoder.py` | `SharedEncoder`: the frozen VGGT-μ, the DINOv3 tokens before `encoder_proj`, and the pose tokens from them |
+| `model/head.py` | `SaladHead`, `log_sinkhorn`, the three presets |
+| `model/loss.py` | Multi-similarity loss and miner (pytorch-metric-learning), mined-pair statistics |
+| `model/checkpoint.py` | Loading VGGT-μ (EasyDeepVO's `load_model`) and a head from a checkpoint |
+| `dataset/places.py` | Places index (places.json manifest or GSV-Cities), place split, in-city batch sampler, image loading, external validation sets |
+| `dataset/feature_cache.py` | The cached-features format and the datasets reading it |
+| `dataset/extract_features.py`, `dataset/inspect_dataset.py` | CLIs: write the feature cache; check a dataset without training (`python -m salad.dataset.<name>`) |
+| `dataset/prepare_colmap.py` | CLI: builds a places manifest from every COLMAP scene (`sparse/` + `images/`) under `--data-root`, places by co-visibility |
+| `dataset/prepare_retrieval.py` | CLI: builds places manifests (Pittsburgh, MSLS, combined) and SALAD-format validation sets from the retrieval datasets under `--data-root` |
 
 ## Dataset
 
@@ -195,9 +196,9 @@ Checkpoints are loaded with `weights_only=False` (they hold RNG states): load on
 ## Feature caching (optional)
 
 ```bash
-python -m salad.extract_features --config salad/configs/medium.yaml \
+python -m salad.dataset.extract_features --config salad/configs/medium.yaml \
     --data-root /data/GSV-Cities --output-dir /data/salad_features --dry-run    # dataset and disk space only
-python -m salad.extract_features --config salad/configs/medium.yaml \
+python -m salad.dataset.extract_features --config salad/configs/medium.yaml \
     --data-root /data/GSV-Cities --output-dir /data/salad_features
 python -m salad.train --config salad/configs/medium.yaml \
     --feature-cache /data/salad_features --output-dir output/salad/medium_cached
@@ -205,7 +206,7 @@ python -m salad.train --config salad/configs/medium.yaml \
 
 Stores per image the fp16 patch tokens (P x 768) and class token (768) in shards of 4096 images, with `meta.json`
 (encoder id, resolution, preprocessing, cities) and `images.json` (path, place label, place key per image id); the
-format is described in `feature_cache.py`. One loader streams all pending images and writes them straight into the
+format is described in `dataset/feature_cache.py`. One loader streams all pending images and writes them straight into the
 shards' memory maps.
 Size: images x (P + 1) x 768 x 2 bytes, 183 GB for 530k images at 256x224 (224x224: 160 GB, 144x256: 118 GB); the
 command checks free space first. Finished shards are skipped, so an interrupted extraction resumes. Training checks

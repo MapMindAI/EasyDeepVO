@@ -22,9 +22,9 @@ import torch
 from common.logging_utils import configure_logging, get_logger
 
 from .config import TrainConfig
-from .dataset import build_index, internal_val_set, load_external_set, parse_val_set, split_places
-from .encoder import SharedEncoder
-from .model import load_head, load_vggtmu
+from .dataset.places import build_index, internal_val_set, load_external_set, parse_val_set, split_places
+from .model.checkpoint import load_head, load_vggtmu
+from .model.encoder import SharedEncoder
 from .retrieval import evaluate_set, image_features
 
 logger = get_logger(__name__)

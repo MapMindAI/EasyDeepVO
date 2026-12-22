@@ -13,7 +13,7 @@ Inspect the dataset and verify every image decodes:
 
 ```bash
 PYTHONPATH=/path/to/vggt-mu/src:$PWD \
-python -m salad.inspect_dataset --config examples/salad_places/config.yaml \
+python -m salad.dataset.inspect_dataset --config examples/salad_places/config.yaml \
     --data-root examples/salad_places --verify-images
 ```
 
@@ -29,7 +29,7 @@ Load the manifest directly with the dataloader:
 
 ```python
 from salad.config import load_config
-from salad.dataset import PlacesDataset, build_index
+from salad.dataset.places import PlacesDataset, build_index
 
 config = load_config("examples/salad_places/config.yaml")
 index = build_index("examples/salad_places/places.json")

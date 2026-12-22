@@ -10,9 +10,9 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
 from .config import TrainConfig
-from .dataset import ImageList, RetrievalSet, worker_init
-from .encoder import EncoderFeatures, SharedEncoder, autocast
-from .head import SaladHead
+from .dataset.places import ImageList, RetrievalSet, worker_init
+from .model.encoder import EncoderFeatures, SharedEncoder, autocast
+from .model.head import SaladHead
 
 RECALL_AT = (1, 5, 10)
 

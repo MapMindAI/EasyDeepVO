@@ -13,8 +13,8 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
-from .config import TrainConfig
-from .dataset import PlacesIndex, place_draw
+from ..config import TrainConfig
+from .places import PlacesIndex, place_draw
 
 CACHE_FORMAT = "vggtmu_salad_features_v1"
 EMBED_DIM = 768

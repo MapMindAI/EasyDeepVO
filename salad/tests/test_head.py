@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from salad.head import PRESETS, SaladConfig, SaladHead, log_sinkhorn
+from salad.model.head import PRESETS, SaladConfig, SaladHead, log_sinkhorn
 
 EXPECTED_DIMENSIONS = {"small": 1088, "medium": 2112, "large": 8448}
 

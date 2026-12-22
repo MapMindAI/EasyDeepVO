@@ -5,7 +5,7 @@ from pathlib import Path
 
 import yaml
 
-from .head import PRESETS, SaladConfig
+from .model.head import PRESETS, SaladConfig
 
 
 @dataclass(frozen=True)

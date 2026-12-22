@@ -24,13 +24,16 @@ EasyDeepVO/
 │   └── models/vggtmu.onnx     The export (git-lfs)
 │
 ├── salad/                     SALAD place recognition head on the frozen VGGT-μ encoder (README.md)
-│   ├── encoder.py, head.py, model.py  Shared frozen encoder, SALAD head, loading VGGT-μ and checkpoints
 │   ├── config.py, configs/    TrainConfig and the small / medium / large YAML files
-│   ├── dataset.py, loss.py    Places index (manifest / GSV-Cities), split, sampler, validation sets; loss
-│   ├── retrieval.py, feature_cache.py  Descriptors, exact search and recall; the cached-features format
-│   ├── train.py, evaluate.py, extract_features.py, inspect_dataset.py  CLIs (python -m salad.<name>)
-│   ├── prepare_colmap.py      CLI: COLMAP scenes (3DGS captures) -> places manifest by co-visibility
-│   ├── prepare_retrieval.py   CLI: retrieval datasets -> places manifests + validation sets
+│   ├── retrieval.py           Descriptors, exact search and recall
+│   ├── train.py, evaluate.py  CLIs (python -m salad.train / salad.evaluate)
+│   ├── model/                 encoder.py (shared frozen encoder), head.py (SALAD head), loss.py,
+│   │                          checkpoint.py (loading VGGT-μ and a head)
+│   ├── dataset/               places.py: places index (manifest / GSV-Cities), split, sampler, validation sets
+│   │   ├── feature_cache.py, extract_features.py  The cached-features format and the CLI writing it
+│   │   ├── inspect_dataset.py CLI: check a dataset without training
+│   │   ├── prepare_colmap.py  CLI: COLMAP scenes (3DGS captures) -> places manifest by co-visibility
+│   │   └── prepare_retrieval.py  CLI: retrieval datasets -> places manifests + validation sets
 │   └── tests/                 pytest suite, synthetic inputs
 │
 ├── vggt_rk3588/               VGGT-μ on the RK3588 NPU (in progress)

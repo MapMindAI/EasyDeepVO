@@ -46,8 +46,8 @@ from vggtmu.conditioning import Conditioning
 repo_root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(repo_root))
 from common.logging_utils import configure_logging, get_logger  # noqa: E402
-from salad.encoder import SharedEncoder  # noqa: E402
-from salad.model import load_head  # noqa: E402
+from salad.model.encoder import SharedEncoder  # noqa: E402
+from salad.model.checkpoint import load_head  # noqa: E402
 
 try:
     from .benchmark_localization import THRESHOLDS, pose_error

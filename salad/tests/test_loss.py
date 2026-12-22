@@ -8,7 +8,7 @@ from pytorch_metric_learning import losses, miners  # noqa: E402
 from pytorch_metric_learning.distances import CosineSimilarity, DotProductSimilarity  # noqa: E402
 
 from salad.config import TrainConfig  # noqa: E402
-from salad.loss import MetricLoss, pair_statistics  # noqa: E402
+from salad.model.loss import MetricLoss, pair_statistics  # noqa: E402
 
 
 def batch(noise: float, places: int = 60, per_place: int = 4) -> tuple[torch.Tensor, torch.Tensor]:

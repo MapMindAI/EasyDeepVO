@@ -35,10 +35,10 @@ points:
 └── images/...             optional; paths relative to image_root (or use an absolute image_root)
 ```
 
-`python -m salad.prepare_retrieval --data-root <retrieval datasets> --output-dir <datasets-root>` writes this layout
+`python -m salad.dataset.prepare_retrieval --data-root <retrieval datasets> --output-dir <datasets-root>` writes this layout
 from Pittsburgh, MSLS and VLP (see its docstring for how places are formed); its manifests store `image_root`
 relative to the manifest. Each subfolder's `places.json` is passed directly as `--data-root`.
-`python -m salad.prepare_colmap` writes a `places.json` (one city per scene) from COLMAP reconstructions.
+`python -m salad.dataset.prepare_colmap` writes a `places.json` (one city per scene) from COLMAP reconstructions.
 
 `places.json`:
 
@@ -80,13 +80,13 @@ stays a single small JSON file.
 
 ## Loading in Python
 
-`salad.dataset` provides the manifest index and the PyTorch dataset used by training:
+`salad.dataset.places` provides the manifest index and the PyTorch dataset used by training:
 
 ```python
 import numpy as np
 from torch.utils.data import DataLoader
 from salad.config import TrainConfig
-from salad.dataset import PlaceBatchSampler, PlacesDataset, build_index, split_places
+from salad.dataset.places import PlaceBatchSampler, PlacesDataset, build_index, split_places
 
 config = TrainConfig()
 index = build_index("path/to/datasets/pittsburgh/places.json")  # or a folder containing places.json
@@ -112,12 +112,12 @@ unreadable images are replaced by another image of the place.
 The existing CLIs accept the manifest through `--data-root`:
 
 ```bash
-python -m salad.inspect_dataset --data-root /path/to/datasets/pittsburgh/places.json \
+python -m salad.dataset.inspect_dataset --data-root /path/to/datasets/pittsburgh/places.json \
     --config salad/configs/medium.yaml
 python -m salad.train --config salad/configs/medium.yaml \
     --data-root /path/to/datasets/pittsburgh/places.json \
     --output-dir output/salad/medium --device cuda
-python -m salad.extract_features --config salad/configs/medium.yaml \
+python -m salad.dataset.extract_features --config salad/configs/medium.yaml \
     --data-root /path/to/datasets/pittsburgh/places.json --output-dir /data/salad_features
 python -m salad.evaluate --checkpoint output/salad/medium/best_r1.pt \
     --data-root /path/to/datasets/pittsburgh/places.json --output-dir output/salad/evaluation

@@ -4,7 +4,7 @@ import torch
 from pytorch_metric_learning import losses, miners
 from pytorch_metric_learning.distances import CosineSimilarity, DotProductSimilarity
 
-from .config import TrainConfig
+from ..config import TrainConfig
 
 
 class MetricLoss:

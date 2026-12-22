@@ -12,9 +12,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
     [
         ["-m", "salad.train"],
         ["-m", "salad.evaluate"],
-        ["-m", "salad.extract_features"],
-        ["-m", "salad.inspect_dataset"],
-        ["-m", "salad.prepare_retrieval"],
+        ["-m", "salad.dataset.extract_features"],
+        ["-m", "salad.dataset.inspect_dataset"],
+        ["-m", "salad.dataset.prepare_retrieval"],
         ["vggt_mu/benchmark_map_selection.py"],
     ],
 )

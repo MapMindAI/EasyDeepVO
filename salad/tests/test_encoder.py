@@ -5,9 +5,9 @@ import torch
 
 vggtmu = pytest.importorskip("vggtmu")
 
-from salad.encoder import SharedEncoder, encoder_identifier  # noqa: E402
-from salad.head import SaladConfig, SaladHead  # noqa: E402
-from salad.model import load_vggtmu  # noqa: E402
+from salad.model.encoder import SharedEncoder, encoder_identifier  # noqa: E402
+from salad.model.head import SaladConfig, SaladHead  # noqa: E402
+from salad.model.checkpoint import load_vggtmu  # noqa: E402
 
 
 @pytest.fixture(scope="module")

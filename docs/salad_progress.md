@@ -32,6 +32,6 @@ on them is next.
 3. Run `prepare_colmap.py` on the cloud 3DGS datasets; check a contact sheet of sampled places and the place count
    per scene before training on them.
 4. Check VLP's top-1 matches against its ground truth.
-5. GSV-Cities, if it becomes available: `python -m salad.inspect_dataset --verify-images` first (the CSV and file
+5. GSV-Cities, if it becomes available: `python -m salad.dataset.inspect_dataset --verify-images` first (the CSV and file
    naming were checked against the official code only).
 6. Run `benchmark_map_selection.py` with `--salad-checkpoint` against `retrieval` / `retrieval_near`; results to the wiki.
