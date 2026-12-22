@@ -38,7 +38,7 @@ points:
 `python -m salad.dataset.prepare_retrieval --data-root <retrieval datasets> --output-dir <datasets-root>` writes this layout
 from Pittsburgh, MSLS and VLP (see its docstring for how places are formed); its manifests store `image_root`
 relative to the manifest. Each subfolder's `places.json` is passed directly as `--data-root`.
-`python -m salad.dataset.prepare_colmap` writes a `places.json` (one city per scene) from COLMAP reconstructions.
+`python -m salad.dataset.prepare_colmap` writes a `places.json` (one city per scene) from COLMAP reconstructions. `python -m salad.dataset.filter_places` copies a manifest without the cities matching `--exclude-cities`, with `image_root` rewritten for its new folder.
 
 `places.json`:
 

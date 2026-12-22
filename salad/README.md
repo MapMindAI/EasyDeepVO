@@ -88,6 +88,7 @@ with more patches than clusters work (224x224: 196 patches, 256x224: 224, 144x25
 | `dataset/feature_cache.py` | The cached-features format and the datasets reading it |
 | `dataset/extract_features.py`, `dataset/inspect_dataset.py` | CLIs: write the feature cache; check a dataset without training (`python -m salad.dataset.<name>`) |
 | `dataset/prepare_colmap.py` | CLI: builds a places manifest from every COLMAP scene (`sparse/` + `images/`) under `--data-root`, places by co-visibility |
+| `dataset/filter_places.py` | CLI: copies a places manifest without the cities matching `--exclude-cities`, e.g. to hold out a localization benchmark's scenes |
 | `dataset/prepare_retrieval.py` | CLI: builds places manifests (Pittsburgh, MSLS, combined) and SALAD-format validation sets from the retrieval datasets under `--data-root` |
 
 ## Dataset
