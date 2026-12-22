@@ -21,6 +21,19 @@ python -m salad.train --config salad/configs/medium.yaml --data-root /data/GSV-C
 (`places.json`, or a folder containing it); see [docs/salad_dataset_format.md](../docs/salad_dataset_format.md) and
 the runnable example in `examples/salad_places/`. `inspect_dataset` rejects a folder that is neither.
 
+Without GSV-Cities, train from images on Pittsburgh + MSLS (1.2M images; a feature cache would need about 415 GB):
+
+```bash
+python -m salad.prepare_retrieval --data-root /mnt/data/retrieval --output-dir /mnt/data/salad_datasets
+python -m salad.inspect_dataset --data-root /mnt/data/salad_datasets/combined/places.json \
+    --config salad/configs/medium.yaml --verify-sample 2000
+VAL=/mnt/data/salad_datasets/combined/val_sets
+python -m salad.train --config salad/configs/medium.yaml \
+    --data-root /mnt/data/salad_datasets/combined/places.json \
+    --val-set pitts30k_test:/mnt/data/retrieval/pittsburgh:$VAL --val-set msls_val:/mnt/data/retrieval/MSLS:$VAL \
+    --output-dir output/salad/combined_medium --device cuda
+```
+
 ## Architecture
 
 ```

@@ -22,8 +22,9 @@ on them is next.
 
 ## Next steps
 
-1. Retrain medium on `combined/places.json` (default 4 epochs, `internal_val_places` 1000); choose the checkpoint on
-   internal validation, not on the test sets.
+1. Retrain medium from images (not the feature cache: about 415 GB) on `combined/places.json`, default 4 epochs and
+   `internal_val_places` 1000, with the commands in `salad/README.md`; choose the checkpoint on internal validation,
+   not on the test sets.
 2. Evaluate on Pitts30k-test and MSLS-val (also with SALAD's own `msls_val` ground truth, for comparison with
    published numbers); compare the baselines at a landscape size (e.g. 224x288) to measure the crop's cost.
 3. Check VLP's top-1 matches against its ground truth.
