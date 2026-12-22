@@ -17,7 +17,7 @@ from ..config import TrainConfig
 from .places import PlacesIndex, place_draw
 
 CACHE_FORMAT = "vggtmu_salad_features_v1"
-EMBED_DIM = 768
+EMBEDDING_DIM = 768
 
 
 def cache_key(config: TrainConfig, encoder_id: str) -> dict:
@@ -27,7 +27,7 @@ def cache_key(config: TrainConfig, encoder_id: str) -> dict:
 
 
 def cache_bytes(num_images: int, config: TrainConfig) -> int:
-    return num_images * (config.num_patches + 1) * EMBED_DIM * 2
+    return num_images * (config.num_patches + 1) * EMBEDDING_DIM * 2
 
 
 def shard_paths(directory: Path, shard: int) -> tuple[Path, Path]:

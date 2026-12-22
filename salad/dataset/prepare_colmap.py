@@ -24,10 +24,11 @@ from pathlib import Path
 from typing import NamedTuple
 
 import numpy as np
+from scipy.spatial.transform import Rotation
 
 from common.logging_utils import configure_logging, get_logger
 
-from .prepare_retrieval import MIN_IMAGES_PER_PLACE, write_places_manifest
+from .places import MIN_IMAGES_PER_PLACE, write_places_manifest
 
 logger = get_logger(__name__)
 
@@ -46,16 +47,9 @@ class RegisteredImage(NamedTuple):
 
 
 def _registered_image(quaternion_wxyz, translation_w2c, points: np.ndarray) -> RegisteredImage:
-    w, x, y, z = quaternion_wxyz
-    rotation_w2c = np.array(
-        [
-            [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
-            [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
-            [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
-        ]
-    )
+    rotation_w2c = Rotation.from_quat(quaternion_wxyz, scalar_first=True).as_matrix()
     center = -rotation_w2c.T @ np.asarray(translation_w2c, dtype=np.float64)
-    return RegisteredImage(points[points >= 0], center, rotation_w2c[2] / np.linalg.norm(rotation_w2c[2]))
+    return RegisteredImage(points[points >= 0], center, rotation_w2c[2])
 
 
 def _read_images_binary(path: Path) -> dict[str, RegisteredImage]:

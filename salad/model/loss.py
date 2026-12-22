@@ -4,15 +4,11 @@ import torch
 from pytorch_metric_learning import losses, miners
 from pytorch_metric_learning.distances import CosineSimilarity, DotProductSimilarity
 
-from ..config import TrainConfig
-
 
 class MetricLoss:
-    def __init__(self, config: TrainConfig) -> None:
-        self.loss = losses.MultiSimilarityLoss(
-            alpha=config.loss_alpha, beta=config.loss_beta, base=config.loss_base, distance=DotProductSimilarity()
-        )
-        self.miner = miners.MultiSimilarityMiner(epsilon=config.miner_epsilon, distance=CosineSimilarity())
+    def __init__(self, alpha: float, beta: float, base: float, miner_epsilon: float) -> None:
+        self.loss = losses.MultiSimilarityLoss(alpha=alpha, beta=beta, base=base, distance=DotProductSimilarity())
+        self.miner = miners.MultiSimilarityMiner(epsilon=miner_epsilon, distance=CosineSimilarity())
 
     def __call__(self, descriptors: torch.Tensor, labels: torch.Tensor) -> tuple[torch.Tensor, tuple]:
         """The loss in fp32 and the mined pairs (anchor, positive, anchor, negative indices)."""

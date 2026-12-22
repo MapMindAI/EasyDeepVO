@@ -205,19 +205,23 @@ def evaluate_pair(model: VGGTMuOnnx, pair_dir: Path, conditioning: str, frames_d
     return rows
 
 
+def accuracy(translation_errors: np.ndarray, rotation_errors: np.ndarray) -> dict[str, float]:
+    """Recall at each of THRESHOLDS and the median errors."""
+    stats = {
+        f"recall_{metres}m_{degrees}deg": float(np.mean((translation_errors < metres) & (rotation_errors < degrees)))
+        for metres, degrees in THRESHOLDS
+    }
+    stats["median_t_m"] = float(np.median(translation_errors))
+    stats["median_r_deg"] = float(np.median(rotation_errors))
+    return stats
+
+
 def summarize(rows: list[dict]) -> dict:
     summary = {"queries": len(rows), "median_inference_ms": float(np.nanmedian([row["inference_ms"] for row in rows]))}
     for method in METHODS:
         translation_errors = np.array([row[f"{method}_t_m"] for row in rows])
         rotation_errors = np.array([row[f"{method}_r_deg"] for row in rows])
-        stats = {
-            f"recall_{metres}m_{degrees}deg": float(
-                np.mean((translation_errors < metres) & (rotation_errors < degrees))
-            )
-            for metres, degrees in THRESHOLDS
-        }
-        stats["median_t_m"] = float(np.median(translation_errors))
-        stats["median_r_deg"] = float(np.median(rotation_errors))
+        stats = accuracy(translation_errors, rotation_errors)
         summary[method] = stats
     return summary
 

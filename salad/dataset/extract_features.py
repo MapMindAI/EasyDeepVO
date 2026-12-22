@@ -22,7 +22,7 @@ from ..config import load_config
 from ..model.checkpoint import load_vggtmu
 from ..model.encoder import SharedEncoder, encoder_identifier
 from ..retrieval import image_features
-from .feature_cache import CACHE_FORMAT, EMBED_DIM, cache_bytes, cache_key, shard_paths
+from .feature_cache import CACHE_FORMAT, EMBEDDING_DIM, cache_bytes, cache_key, shard_paths
 from .places import build_index, log_statistics
 
 logger = get_logger(__name__)
@@ -34,7 +34,7 @@ class ShardWriter:
     def __init__(self, directory: Path, shard: int, size: int, num_patches: int) -> None:
         self.paths = shard_paths(directory, shard)
         self.temporary = [path.with_suffix(".tmp.npy") for path in self.paths]
-        shapes = ((size, num_patches, EMBED_DIM), (size, EMBED_DIM))
+        shapes = ((size, num_patches, EMBEDDING_DIM), (size, EMBEDDING_DIM))
         self.arrays = [np.lib.format.open_memmap(p, "w+", np.float16, s) for p, s in zip(self.temporary, shapes)]
         self.size = size
 

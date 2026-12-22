@@ -2,7 +2,7 @@ import struct
 
 import numpy as np
 
-from salad.dataset.places import load_place_manifest
+from salad.dataset.places import load_place_manifest, write_places_manifest
 from salad.dataset.prepare_colmap import (
     RegisteredImage,
     _read_images_binary,
@@ -12,7 +12,6 @@ from salad.dataset.prepare_colmap import (
     find_scenes,
     scene_places,
 )
-from salad.dataset.prepare_retrieval import write_places_manifest
 
 # Two groups of five images, each group seeing its own points; "c" sees too few of group a's points.
 OBSERVED = {

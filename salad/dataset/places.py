@@ -18,7 +18,7 @@ import math
 import os
 from collections import Counter
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import cv2
 import numpy as np
@@ -36,6 +36,7 @@ logger = get_logger(__name__)
 
 PLACES_MANIFEST_NAME = "places.json"
 PLACES_MANIFEST_FORMAT = "vggtmu_salad_places_v1"
+MIN_IMAGES_PER_PLACE = 4  # written by the prepare scripts
 
 
 class ImageLoadError(RuntimeError):
@@ -88,6 +89,17 @@ class PlacesIndex:
     def num_places(self) -> int:
         return len(self.place_keys)
 
+    def add_place(self, key: str, city_number: int, paths: list[str]) -> None:
+        start = len(self.image_paths)
+        self.image_paths += paths
+        self.image_labels += [self.num_places] * len(paths)
+        self.place_images.append(np.arange(start, start + len(paths)))
+        self.place_keys.append(key)
+        self.place_city.append(city_number)
+        statistics = self.statistics[self.cities[city_number]]
+        statistics.kept_places += 1
+        statistics.kept_images += len(paths)
+
     def to_json(self) -> dict:
         names = ("cities", "image_paths", "image_labels", "place_keys", "place_city", "source")
         return {"root": str(self.root)} | {name: getattr(self, name) for name in names}
@@ -139,9 +151,10 @@ def load_place_manifest(
             raise ValueError(f"{path}: place {key!r} needs a list of non-empty image paths")
         normalized = []
         for image in images:
-            if Path(image).is_absolute() or ".." in Path(image).parts:
+            image_path = PurePosixPath(image)
+            if image_path.is_absolute() or ".." in image_path.parts:
                 raise ValueError(f"{path}: image path {image!r} must be relative to image_root without ..")
-            normalized.append(Path(image).as_posix())
+            normalized.append(str(image_path))
         if len(set(normalized)) != len(normalized):
             raise ValueError(f"{path}: place {key!r} lists an image more than once")
         seen_keys.add(key)
@@ -158,15 +171,33 @@ def load_place_manifest(
         statistics.places += 1
         if len(images) < min_images_per_place:
             continue
-        start = len(index.image_paths)
-        index.image_paths += images
-        index.image_labels += [index.num_places] * len(images)
-        index.place_images.append(np.arange(start, start + len(images)))
-        index.place_keys.append(key)
-        index.place_city.append(city_numbers[city])
-        statistics.kept_places += 1
-        statistics.kept_images += len(images)
+        index.add_place(key, city_numbers[city], images)
     return index
+
+
+def _log_places(path: Path, places: list[dict]) -> None:
+    counts, images = Counter(), Counter()
+    for place in places:
+        counts[place["city"]] += 1
+        images[place["city"]] += len(place["images"])
+    logger.info(
+        "wrote %s: %d places, %d images\n%s",
+        path,
+        len(places),
+        sum(images.values()),
+        "\n".join(f"{city:<16}{counts[city]:>8} places{images[city]:>9} images" for city in sorted(counts)),
+    )
+
+
+def write_places_manifest(output_dir: Path, data_root: Path, places: list[dict]) -> Path:
+    """Relative image_root, so the manifest loads wherever data root and output keep their relative position."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+    path = output_dir / PLACES_MANIFEST_NAME
+    image_root = os.path.relpath(data_root.resolve(), output_dir.resolve())
+    manifest = {"format": PLACES_MANIFEST_FORMAT, "image_root": image_root, "places": places}
+    path.write_text(json.dumps(manifest, indent=1))
+    _log_places(path, places)
+    return path
 
 
 def build_index(root: Path | str, cities: list[str] | None = None, min_images_per_place: int = 4) -> PlacesIndex:
@@ -211,29 +242,22 @@ def build_index(root: Path | str, cities: list[str] | None = None, min_images_pe
             paths = sorted(places[place_id])
             if len(paths) < min_images_per_place:
                 continue
-            start = len(index.image_paths)
-            index.image_paths += paths
-            index.image_labels += [index.num_places] * len(paths)
-            index.place_images.append(np.arange(start, start + len(paths)))
-            index.place_keys.append(f"{city}:{place_id}")
-            index.place_city.append(city_number)
-            statistics.kept_places += 1
-            statistics.kept_images += len(paths)
+            index.add_place(f"{city}:{place_id}", city_number, paths)
     return index
 
 
 def log_statistics(index: PlacesIndex) -> None:
     if index.source == "manifest":
         lines = [f"{'city':<16}{'places':>8}{'kept':>8}{'images':>9}"]
-        for city, s in index.statistics.items():
-            lines.append(f"{city:<16}{s.places:>8}{s.kept_places:>8}{s.kept_images:>9}")
+        for city, statistics in index.statistics.items():
+            lines.append(f"{city:<16}{statistics.places:>8}{statistics.kept_places:>8}{statistics.kept_images:>9}")
         title = "Places manifest statistics"
     else:
         lines = [f"{'city':<16}{'csv rows':>10}{'missing':>9}{'unmatched':>11}{'places':>8}{'kept':>8}{'images':>9}"]
-        for city, s in index.statistics.items():
+        for city, statistics in index.statistics.items():
             lines.append(
-                f"{city:<16}{s.csv_rows:>10}{s.missing_files:>9}{s.unmatched_files:>11}{s.places:>8}"
-                f"{s.kept_places:>8}{s.kept_images:>9}"
+                f"{city:<16}{statistics.csv_rows:>10}{statistics.missing_files:>9}{statistics.unmatched_files:>11}"
+                f"{statistics.places:>8}{statistics.kept_places:>8}{statistics.kept_images:>9}"
             )
         title = "GSV-Cities statistics"
     sizes = Counter(len(images) for images in index.place_images)
@@ -409,5 +433,6 @@ class ImageList(Dataset):
         return len(self.paths)
 
     def __getitem__(self, i: int) -> tuple[torch.Tensor, int]:
-        c = self.config
-        return torch.from_numpy(load_image(self.paths[i], c.image_height, c.image_width, c.resize_mode)), i
+        config = self.config
+        image = load_image(self.paths[i], config.image_height, config.image_width, config.resize_mode)
+        return torch.from_numpy(image), i

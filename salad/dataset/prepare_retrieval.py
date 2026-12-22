@@ -19,7 +19,6 @@ import os
 import pickle
 import re
 import shutil
-from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -28,11 +27,10 @@ import scipy.io as sio
 from common.logging_utils import configure_logging, get_logger
 from vggt_mu.run_vggt_mu_onnx import IMAGE_SUFFIXES
 
-from .places import PLACES_MANIFEST_FORMAT
+from .places import MIN_IMAGES_PER_PLACE, write_places_manifest
 
 logger = get_logger(__name__)
 
-MIN_IMAGES_PER_PLACE = 4
 PITTSBURGH_CITY = "pittsburgh"
 PITTSBURGH_CELL_SIZE = 25.0
 PITTSBURGH_YAW_PATTERN = re.compile(r"_yaw(\d+)\.")
@@ -93,16 +91,14 @@ def _msls_paths(city_root: Path, kind: str) -> list[str]:
         return [str(path) for path in pickle.load(f)]
 
 
-def _msls_records(data_root: Path, city: str, include_query: bool) -> list[tuple[str, float, float, float]]:
-    city_root = data_root / "MSLS" / "train_val" / city
+def _msls_records(city_root: Path, kind: str) -> list[tuple[str, float, float, float]]:
+    """(path relative to MSLS/, easting, northing, heading) of the images of kind with a position and heading."""
+    positions, headings = _msls_metadata(city_root, kind)
     records = []
-    for kind in ["database", "query"] if include_query else ["database"]:
-        positions, headings = _msls_metadata(city_root, kind)
-        for relative in _msls_paths(city_root, kind):
-            key = os.path.splitext(os.path.basename(relative))[0]
-            if key in positions and key in headings:
-                easting, northing = positions[key]
-                records.append((f"MSLS/{relative}", easting, northing, headings[key]))
+    for relative in _msls_paths(city_root, kind):
+        key = os.path.splitext(os.path.basename(relative))[0]
+        if key in positions and key in headings:
+            records.append((relative, *positions[key], headings[key]))
     return records
 
 
@@ -115,10 +111,12 @@ def _msls_places(data_root: Path) -> list[dict]:
     places = []
     for city in _msls_train_cities(data_root):
         groups: dict[tuple[int, int, int], list[str]] = {}
-        for relative, easting, northing, heading in _msls_records(data_root, city, include_query=True):
+        city_root = data_root / "MSLS" / "train_val" / city
+        records = _msls_records(city_root, "database") + _msls_records(city_root, "query")
+        for relative, easting, northing, heading in records:
             cell = (int(np.floor(easting / MSLS_CELL_SIZE)), int(np.floor(northing / MSLS_CELL_SIZE)))
             heading_bin = int(np.floor(heading / MSLS_HEADING_BIN_DEGREES)) % MSLS_HEADING_BINS
-            groups.setdefault((*cell, heading_bin), []).append(relative)
+            groups.setdefault((*cell, heading_bin), []).append(f"MSLS/{relative}")
         usable = sorted(key for key, images in groups.items() if len(set(images)) >= MIN_IMAGES_PER_PLACE)
         for cell_x, cell_y, heading_bin in usable:
             images = sorted(set(groups[(cell_x, cell_y, heading_bin)]))
@@ -154,12 +152,12 @@ def _write_salad_set(val_root: Path, name: str, database: list[str], queries: li
 
 
 def prepare_pitts30k_test(data_root: Path, val_root: Path) -> None:
-    mat = sio.loadmat(data_root / "pittsburgh" / "pitts30k_test.mat")["dbStruct"][0, 0]
-    database = [f"images/db/{name}" for name in _matlab_strings(mat["dbImageFns"])]
-    queries = [f"images/query/{name}" for name in _matlab_strings(mat["qImageFns"])]
-    database_utm = np.asarray(mat["utmDb"], dtype=np.float64)
-    query_utm = np.asarray(mat["utmQ"], dtype=np.float64)
-    threshold = float(np.asarray(mat["posDistThr"]).ravel()[0])
+    structure = sio.loadmat(data_root / "pittsburgh" / "pitts30k_test.mat")["dbStruct"][0, 0]
+    database = [f"images/db/{name}" for name in _matlab_strings(structure["dbImageFns"])]
+    queries = [f"images/query/{name}" for name in _matlab_strings(structure["qImageFns"])]
+    database_utm = np.asarray(structure["utmDb"], dtype=np.float64)
+    query_utm = np.asarray(structure["utmQ"], dtype=np.float64)
+    threshold = float(np.asarray(structure["posDistThr"]).ravel()[0])
     positives = []
     for i in range(len(queries)):
         distance2 = ((database_utm - query_utm[:, i : i + 1]) ** 2).sum(0)
@@ -173,22 +171,11 @@ def prepare_msls_validation(data_root: Path, val_root: Path) -> None:
     for city in MSLS_VAL_CITIES:
         city_root = data_root / "MSLS" / "train_val" / city
         offset = len(database)
-        db_position, db_heading = _msls_metadata(city_root, "database")
-        city_database = []
-        for relative in _msls_paths(city_root, "database"):
-            key = os.path.splitext(os.path.basename(relative))[0]
-            if key in db_position and key in db_heading:
-                city_database.append((relative, *db_position[key], db_heading[key]))
+        city_database = _msls_records(city_root, "database")
         database += [relative for relative, *_ in city_database]
         database_xy = np.array([[x, y] for _, x, y, _ in city_database])
         database_headings = np.array([heading for *_, heading in city_database])
-        q_position, q_heading = _msls_metadata(city_root, "query")
-        for relative in _msls_paths(city_root, "query"):
-            key = os.path.splitext(os.path.basename(relative))[0]
-            if key not in q_position or key not in q_heading:
-                continue
-            x, y = q_position[key]
-            heading = q_heading[key]
+        for relative, x, y, heading in _msls_records(city_root, "query"):
             distance2 = ((database_xy - np.array([x, y])) ** 2).sum(1)
             heading_difference = np.abs((database_headings - heading + 180.0) % 360.0 - 180.0)
             matching = np.flatnonzero(
@@ -204,37 +191,12 @@ def prepare_msls_validation(data_root: Path, val_root: Path) -> None:
     _write_salad_set(val_root, "msls_val", database, queries, positives)
 
 
-def prepare_vlp(data_root: Path, val_root: Path, name: str = "vlp_jmw2thfloor", dataset: str = "JMW2thFloor") -> None:
-    data = json.loads((data_root / "vlp" / dataset / "data.json").read_text())
+def prepare_vlp(data_root: Path, val_root: Path) -> None:
+    data = json.loads((data_root / "vlp" / "JMW2thFloor" / "data.json").read_text())
     database = [row[0] for row in data["sample_db"]]
     queries = [row[0] for row in data["sample_query"]]
     positives = [np.asarray(p, dtype=np.int64) for p in data["sample_pos"]]
-    _write_salad_set(val_root, name, database, queries, positives)
-
-
-def _log_places(path: Path, places: list[dict]) -> None:
-    counts = Counter(place["city"] for place in places)
-    images = Counter()
-    for place in places:
-        images[place["city"]] += len(place["images"])
-    logger.info(
-        "wrote %s: %d places, %d images\n%s",
-        path,
-        len(places),
-        sum(images.values()),
-        "\n".join(f"{city:<16}{counts[city]:>8} places{images[city]:>9} images" for city in sorted(counts)),
-    )
-
-
-def write_places_manifest(output_dir: Path, data_root: Path, places: list[dict]) -> Path:
-    """Relative image_root, so the manifest loads wherever data root and output keep their relative position."""
-    output_dir.mkdir(parents=True, exist_ok=True)
-    path = output_dir / "places.json"
-    image_root = os.path.relpath(data_root.resolve(), output_dir.resolve())
-    manifest = {"format": PLACES_MANIFEST_FORMAT, "image_root": image_root, "places": places}
-    path.write_text(json.dumps(manifest, indent=1))
-    _log_places(path, places)
-    return path
+    _write_salad_set(val_root, "vlp_jmw2thfloor", database, queries, positives)
 
 
 def parse_args() -> argparse.Namespace:

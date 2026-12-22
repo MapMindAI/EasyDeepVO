@@ -50,12 +50,12 @@ from salad.model.encoder import SharedEncoder  # noqa: E402
 from salad.model.checkpoint import load_head  # noqa: E402
 
 try:
-    from .benchmark_localization import THRESHOLDS, pose_error
+    from .benchmark_localization import THRESHOLDS, accuracy, pose_error
     from .map_frame_selection import PRIOR_FREE, SALAD_STRATEGIES, STRATEGIES, MapFrames, Selector, pose_distances
     from .pytorch_model import known_map_conditioning, load_model
     from .run_vggt_mu_onnx import center_crop_resize, solve_window
 except ImportError:
-    from benchmark_localization import THRESHOLDS, pose_error
+    from benchmark_localization import THRESHOLDS, accuracy, pose_error
     from map_frame_selection import PRIOR_FREE, SALAD_STRATEGIES, STRATEGIES, MapFrames, Selector, pose_distances
     from pytorch_model import known_map_conditioning, load_model
     from run_vggt_mu_onnx import center_crop_resize, solve_window
@@ -64,8 +64,8 @@ logger = get_logger(__name__)
 
 COVERED_M, COVERED_DEG = 2.0, 45.0
 KEY = ("pair", "query_frame", "prior", "count", "strategy")
-FIELDS = KEY + ("covered", "map_frames", "selection_ms", "confidence", "t_m", "r_deg")
-FIELDS += ("q_w", "q_x", "q_y", "q_z", "t_x", "t_y", "t_z")
+POSE_FIELDS = ("q_w", "q_x", "q_y", "q_z", "t_x", "t_y", "t_z")
+FIELDS = KEY + ("covered", "map_frames", "selection_ms", "confidence", "t_m", "r_deg") + POSE_FIELDS
 
 
 class Encoded(NamedTuple):
@@ -73,6 +73,7 @@ class Encoded(NamedTuple):
     class_descriptor: np.ndarray  # unit-length DINOv3 class token
     to_original: np.ndarray  # 3x3 map from input to original pixels
     salad_descriptor: np.ndarray | None  # None without a SALAD head
+    image_size: tuple[int, int]  # original (width, height)
 
 
 class Localizer:
@@ -90,7 +91,8 @@ class Localizer:
     @torch.no_grad()
     def encode(self, path: Path) -> Encoded:
         if path not in self.encoded:
-            image, to_original = center_crop_resize(cv2.imread(str(path)), self.width, self.height)
+            image_bgr = cv2.imread(str(path))
+            image, to_original = center_crop_resize(image_bgr, self.width, self.height)
             features = self.encoder.features(torch.from_numpy(image)[None].to(self.device))
             tokens = self.encoder.pose_tokens(features.patch_tokens)
             class_token = features.class_token[0].float().cpu().numpy()
@@ -101,7 +103,11 @@ class Localizer:
                 self.salad_seconds += time.perf_counter() - start
                 self.salad_images += 1
             self.encoded[path] = Encoded(
-                tokens[0].cpu(), class_token / np.linalg.norm(class_token), to_original, descriptor
+                tokens[0].cpu(),
+                class_token / np.linalg.norm(class_token),
+                to_original,
+                descriptor,
+                image_bgr.shape[1::-1],
             )
         return self.encoded[path]
 
@@ -116,17 +122,17 @@ class Localizer:
         encoded = [self.encode(path) for path in paths]
         input_K = self.input_intrinsics(paths, K)
         image_hw = (self.height, self.width)
-        cond, poses_w2c, centre = known_map_conditioning(known_c2w, input_K, image_hw)
-        tokens = torch.stack([e.tokens for e in encoded])[None].to(self.device)
+        conditioning, poses_w2c, centre = known_map_conditioning(known_c2w, input_K, image_hw)
+        tokens = torch.stack([item.tokens for item in encoded])[None].to(self.device)
         images = torch.empty(1, len(encoded), 3, *image_hw, device=self.device)  # only its shape is read
-        outputs = self.model(images, cond.to(self.device), tokens=tokens)
-        return solve_query(outputs, image_hw, cond, poses_w2c, centre, len(known_c2w))
+        outputs = self.model(images, conditioning.to(self.device), tokens=tokens)
+        return solve_query(outputs, image_hw, conditioning, poses_w2c, centre, len(known_c2w))
 
 
 def solve_query(
     outputs: dict[str, torch.Tensor],
     image_hw: tuple[int, int],
-    cond: Conditioning,
+    conditioning: Conditioning,
     poses_w2c: torch.Tensor,
     centre: np.ndarray,
     num_known: int,
@@ -134,7 +140,7 @@ def solve_query(
     """The camera-to-world pose of the last image, the query, and its best edge confidence from the num_known images of
     known pose, which come first, from the network outputs and what known_map_conditioning returned."""
     outputs = {k: v.cpu() for k, v in outputs.items()}
-    c2w, _ = solve_window(outputs, image_hw, cond, poses_w2c)
+    c2w, _ = solve_window(outputs, image_hw, conditioning, poses_w2c)
     c2w[:, :3, 3] += centre
     return c2w[-1], float(torch.sigmoid(outputs["rel_conf"][0, :num_known, -1]).max())
 
@@ -164,15 +170,15 @@ def result_columns(
     row["t_m"], row["r_deg"] = pose_error(c2w, gt_c2w)
     if c2w is not None:
         quaternion = Rotation.from_matrix(c2w[:3, :3]).as_quat(scalar_first=True)
-        row.update(zip(FIELDS[-7:], [*quaternion, *c2w[:3, 3]]))
+        row.update(zip(POSE_FIELDS, [*quaternion, *c2w[:3, 3]]))
     return row
 
 
 def accuracy_cells(rows: list[dict]) -> list[str]:
     """Recall at each of THRESHOLDS and the median errors."""
-    t, r = (np.array([float(row[name]) for row in rows]) for name in ("t_m", "r_deg"))
-    recalls = [f"{100 * np.mean((t < tm) & (r < rd)):.1f}%" for tm, rd in THRESHOLDS]
-    return [*recalls, f"{np.median(t):.3f}", f"{np.median(r):.2f}"]
+    stats = accuracy(*(np.array([float(row[name]) for row in rows]) for name in ("t_m", "r_deg")))
+    recalls = [f"{100 * stats[f'recall_{metres}m_{degrees}deg']:.1f}%" for metres, degrees in THRESHOLDS]
+    return [*recalls, f"{stats['median_t_m']:.3f}", f"{stats['median_r_deg']:.2f}"]
 
 
 def write_summary(
@@ -189,7 +195,7 @@ def write_summary(
 def summary_table(rows: list[dict]) -> str:
     """Per prior and frame count, each method's recalls over all queries and its strictest one per pair."""
     pairs = sorted({row["pair"] for row in rows})
-    header = ["Prior", "Frames", "Method", "Queries", *(f"<{tm} m, {rd}°" for tm, rd in THRESHOLDS)]
+    header = ["Prior", "Frames", "Method", "Queries", *(f"<{metres} m, {degrees}°" for metres, degrees in THRESHOLDS)]
     header += ["Median t (m)", "Median r (°)", "Selection (ms)", *pairs]
     lines = ["| " + " | ".join(header) + " |", "| --- | --- | --- |" + " ---: |" * (len(header) - 3)]
     groups: dict[tuple, list[dict]] = {}
@@ -333,14 +339,13 @@ def main():
                 salad_similarity = (
                     salad_descriptors @ query_encoded.salad_descriptor if salad_descriptors is not None else None
                 )
-                image_size = cv2.imread(str(query_path)).shape[1::-1]
                 for prior in args.priors:
                     metres, degrees = map(float, prior.split(":"))
                     prior_c2w = perturbed(gt_c2w, metres, degrees, np.random.default_rng(query["query_frame"]))
                     record(key_of(prior, "", "prior"), [], None, prior_c2w)
                     random = np.random.default_rng(query["query_frame"])
                     selector = Selector(
-                        map_frames, prior_c2w, query_K, image_size, similarity, random, salad_similarity
+                        map_frames, prior_c2w, query_K, query_encoded.image_size, similarity, random, salad_similarity
                     )
                     for count in args.counts:
                         for strategy in args.strategies:

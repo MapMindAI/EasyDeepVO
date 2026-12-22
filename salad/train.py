@@ -211,7 +211,7 @@ def main() -> None:
     total_steps = config.epochs * len(sampler)
     scheduler = torch.optim.lr_scheduler.LinearLR(optimizer, 1.0, config.final_lr_factor, total_iters=total_steps)
     scaler = torch.amp.GradScaler(device.type, enabled=config.precision == "fp16")
-    metric_loss = MetricLoss(config)
+    metric_loss = MetricLoss(config.loss_alpha, config.loss_beta, config.loss_base, config.miner_epsilon)
     logger.info(
         "SALAD %s: %d-d descriptors, %d trainable parameters, %d frozen VGGT-μ parameters; %d train places, "
         "%d steps of %d x %d images",
@@ -294,17 +294,18 @@ def main() -> None:
                 window_start, window_images = now, 0
 
         head.eval()
-        recall_at_1 = []
+        first_recall_at_1 = None
         for val_set, features_of in val_sets:
             (row,) = evaluate_set(val_set, features_of, {"salad": head}, False, device, config.precision)
             recall = {f"R@{k}": row[f"R@{k}"] for k in RECALL_AT}
             val_log.write({"epoch": epoch, "step": global_step, "dataset": val_set.name, **recall})
             write_scalars(board, f"val/{val_set.name}", recall, global_step)
             logger.info("Validation %s after epoch %d: %s", val_set.name, epoch, recall)
-            recall_at_1.append(recall["R@1"])
-        improved = bool(recall_at_1) and recall_at_1[0] > best_r1
+            if first_recall_at_1 is None:
+                first_recall_at_1 = recall["R@1"]
+        improved = first_recall_at_1 is not None and first_recall_at_1 > best_r1
         if improved:
-            best_r1 = recall_at_1[0]
+            best_r1 = first_recall_at_1
 
         state = {
             "format": CHECKPOINT_FORMAT,
