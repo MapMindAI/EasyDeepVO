@@ -30,10 +30,15 @@ global retrieval returned.
 
 ## How it was built
 
-`data/make_map_selection_dataset.py --localizer-dir <export>` (git-ignored with the data) reads the
-`merge_localization_eval_main` export `vggtmu_loc_20261209/` (`pairs.txt` lists the merged, base-map and query
-`space_map.proto.bin` files under `/mnt/car/raw/looper/benchmark/light_fusion_odom_w20_20261105/`) and the COLMAP
-exports of the CoreMapGlobalMaps sessions. Needs numpy, protobuf and ArSession's generated protos (`PYPROTO`).
+```bash
+PYPROTO=<ArSession pyproto> python vggt_mu/make_map_selection_dataset.py --localizer-dir <vggtmu_loc_20261209>
+```
+
+It reads the `merge_localization_eval_main` export `vggtmu_loc_20261209/`: `pairs.txt` lists the merged, base-map and
+query `space_map.proto.bin` files under `/mnt/car/raw/looper/benchmark/light_fusion_odom_w20_20261105/`, and
+`<pair>/run.log` the EdgeMap localizer's results. Images and poses come from a `colmap/` export next to each
+session's `space_map.proto.bin`. As of 2026-12-23 those `colmap/` folders are gone from the NAS, so a rebuild needs
+them exported again; the script was not rerun after it moved into the repo.
 
 ## Keep it out of training
 
