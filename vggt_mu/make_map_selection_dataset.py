@@ -215,8 +215,7 @@ def main() -> None:
         K = read_pinhole(query_colmap / "sparse/0/cameras.bin")
         images = read_images(query_colmap / "sparse/0/images.bin")
         copy_images(query_colmap, [name for name, _, _ in images], args.output_dir / "queries" / session / "images")
-        log = args.localizer_dir / pair / "run.log"
-        localizer = parse_localizer_log(log)
+        localizer = parse_localizer_log(args.localizer_dir / pair / "run.log")
         queries = []
         for name, _, _ in images:
             frame = int(Path(name).stem)

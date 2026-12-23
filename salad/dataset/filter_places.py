@@ -5,12 +5,11 @@ may be the manifest's own folder.
 
 import argparse
 import fnmatch
-import json
 from pathlib import Path
 
 from common.logging_utils import configure_logging, get_logger
 
-from .places import PLACES_MANIFEST_FORMAT, write_places_manifest
+from .places import read_places_manifest, write_places_manifest
 
 logger = get_logger(__name__)
 
@@ -36,11 +35,8 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    manifest = json.loads(args.manifest.read_text())
-    if manifest.get("format") != PLACES_MANIFEST_FORMAT:
-        raise ValueError(f"{args.manifest} is not a {PLACES_MANIFEST_FORMAT} places manifest")
-    image_root = args.manifest.parent / manifest["image_root"]
-    write_places_manifest(args.output_dir, image_root, filter_places(manifest["places"], args.exclude_cities))
+    image_root, places = read_places_manifest(args.manifest)
+    write_places_manifest(args.output_dir, image_root, filter_places(places, args.exclude_cities))
 
 
 if __name__ == "__main__":

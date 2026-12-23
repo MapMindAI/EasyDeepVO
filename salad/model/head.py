@@ -49,8 +49,8 @@ def log_sinkhorn(scores: torch.Tensor, dustbin_score: torch.Tensor, iterations: 
     dustbin = dustbin_score.float().expand(batch, 1, num_patches)
     augmented = torch.cat([scores, dustbin], dim=1)
     norm = -math.log(num_patches + num_clusters)
-    log_a = torch.full((num_clusters + 1,), norm, device=scores.device)
-    log_a = torch.cat([log_a[:-1], log_a[-1:] + math.log(num_patches - num_clusters)])
+    dustbin_mass = norm + math.log(num_patches - num_clusters)
+    log_a = torch.tensor([norm] * num_clusters + [dustbin_mass], device=scores.device)
     log_b = torch.full((num_patches,), norm, device=scores.device)
     u = torch.zeros(batch, num_clusters + 1, device=scores.device)
     v = torch.zeros(batch, num_patches, device=scores.device)
@@ -76,10 +76,6 @@ class SaladHead(nn.Module):
         self.assignment_scores = mlp(config, config.num_clusters, dropout=True)
         self.global_features = mlp(config, config.token_dim, dropout=False)
         self.dustbin_score = nn.Parameter(torch.tensor(config.dustbin_initial_score))
-
-    def describe(self, features) -> torch.Tensor:
-        """Descriptors of EncoderFeatures; OnnxDescriptor has the same method."""
-        return self(features.patch_tokens, features.class_token)
 
     def forward(self, patch_tokens: torch.Tensor, class_token: torch.Tensor) -> torch.Tensor:
         """(B, P, 768) patch tokens and (B, 768) class token -> (B, descriptor_dim) unit descriptors, fp32."""

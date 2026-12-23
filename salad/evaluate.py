@@ -68,8 +68,9 @@ def main() -> None:
         heads[name] = head.to(device)
         infos.append(info)
     for path in args.onnx:
-        heads[f"onnx_{path.stem}"] = OnnxDescriptor(path, device)
-        infos.append(heads[f"onnx_{path.stem}"].info)
+        head = OnnxDescriptor(path, device)
+        heads[f"onnx_{path.stem}"] = head
+        infos.append(head.info)
     overrides = {"image_height": args.image_height, "image_width": args.image_width, "precision": args.precision}
     config = replace(
         TrainConfig(**infos[0]["train_config"]) if infos else TrainConfig(),

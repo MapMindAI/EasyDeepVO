@@ -20,8 +20,8 @@ class OnnxDescriptor:
         self.session = ort.InferenceSession(str(path), options, providers=providers + ["CPUExecutionProvider"])
         self.info = json.loads(self.session.get_modelmeta().custom_metadata_map[METADATA_KEY])
 
-    def describe(self, features) -> torch.Tensor:
-        """(B, D) descriptors on the host from EncoderFeatures."""
-        inputs = {"patch_tokens": features.patch_tokens, "class_token": features.class_token}
-        (descriptor,) = self.session.run(None, {name: value.float().cpu().numpy() for name, value in inputs.items()})
+    def __call__(self, patch_tokens: torch.Tensor, class_token: torch.Tensor) -> torch.Tensor:
+        """Same inputs as SaladHead.forward -> (B, D) descriptors on the host."""
+        inputs = zip(INPUT_NAMES, (patch_tokens, class_token))
+        (descriptor,) = self.session.run(None, {name: value.cpu().float().numpy() for name, value in inputs})
         return torch.from_numpy(descriptor)

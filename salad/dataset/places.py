@@ -122,19 +122,24 @@ def file_key(name: str, city_id: str) -> tuple[int, int, int, str] | None:
     return int(parts[0]), int(parts[1]), int(parts[2]), parts[6]
 
 
+def read_places_manifest(path: Path) -> tuple[Path, list]:
+    """The resolved image root and the raw place entries of a places.json manifest."""
+    values = json.loads(path.read_text())
+    if not isinstance(values, dict) or values.get("format") != PLACES_MANIFEST_FORMAT:
+        raise ValueError(f"{path} is not a {PLACES_MANIFEST_FORMAT} places manifest")
+    image_root = Path(values.get("image_root", "."))
+    places = values.get("places")
+    if not isinstance(places, list):
+        raise ValueError(f"{path}: places must be a list")
+    return (image_root if image_root.is_absolute() else path.parent / image_root).resolve(), places
+
+
 def load_place_manifest(
     path: Path | str, cities: list[str] | None = None, min_images_per_place: int = 4
 ) -> PlacesIndex:
     """Read a places.json manifest (format vggtmu_salad_places_v1) into a PlacesIndex."""
     path = Path(path)
-    values = json.loads(path.read_text())
-    if not isinstance(values, dict) or values.get("format") != PLACES_MANIFEST_FORMAT:
-        raise ValueError(f"{path} is not a {PLACES_MANIFEST_FORMAT} places manifest")
-    image_root = Path(values.get("image_root", "."))
-    root = (image_root if image_root.is_absolute() else path.parent / image_root).resolve()
-    raw_places = values.get("places")
-    if not isinstance(raw_places, list):
-        raise ValueError(f"{path}: places must be a list")
+    root, raw_places = read_places_manifest(path)
     parsed = []
     seen_keys = set()
     for entry in raw_places:

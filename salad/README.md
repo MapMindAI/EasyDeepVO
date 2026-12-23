@@ -239,7 +239,7 @@ differs from the checkpoint's).
 
 `--onnx salad/models/salad_medium_head.onnx` adds `onnx_<file stem>`: an exported head in onnxruntime (fp32) on the
 same PyTorch encoder tokens; it can stand in for `--checkpoint`, as the file carries the checkpoint's training
-configuration. On 200 Pitts30k-test queries it gives the same Recall@1/5/10 as its checkpoint (84.0 / 93.0 / 95.5).
+configuration.
 
 ## ONNX export
 
@@ -251,7 +251,7 @@ python -m salad.export_onnx --checkpoint output/salad/train_20261222_101318/best
 Exports the head only: `patch_tokens` (B, P, 768) and `class_token` (B, 768), the normalized DINOv3 tokens before
 `encoder_proj`, to `descriptor` (B, D). The batch is dynamic; P is fixed by the training image size (224 at 256x224).
 The checkpoint's information is in the ONNX metadata key `salad_checkpoint` (JSON). The export is checked against
-PyTorch in fp32 (largest difference about 1e-7).
+PyTorch in fp32 on random tokens.
 
 ## Localization with SALAD map frame selection
 
