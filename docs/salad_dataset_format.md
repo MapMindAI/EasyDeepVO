@@ -131,13 +131,7 @@ one flat `val_sets/` directory, supplied with `--val-set NAME:IMAGE_ROOT:GROUND_
 `pitts30k_test:/path/to/retrieval/pittsburgh:/path/to/datasets/pittsburgh/val_sets`). The feature cache records the loaded `PlacesIndex` in its `images.json`,
 so cached training works with manifest datasets too.
 
-## Example
-
-A runnable synthetic example lives in [`examples/salad_places/`](../examples/salad_places/): a `places.json`
-with 2 cities and 4 places, images, a matching `config.yaml` and commands for `inspect_dataset`, `train` and direct
-dataloader loading.
-
-Example writer:
+## Example writer
 
 ```python
 import json

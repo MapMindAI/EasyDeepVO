@@ -18,8 +18,8 @@ python -m salad.train --config salad/configs/medium.yaml --data-root /data/GSV-C
 ```
 
 `--data-root` is either a folder holding `Images/` and `Dataframes/` (GSV-Cities) or a places manifest
-(`places.json`, or a folder containing it); see [docs/salad_dataset_format.md](../docs/salad_dataset_format.md) and
-the runnable example in `examples/salad_places/`. `inspect_dataset` rejects a folder that is neither.
+(`places.json`, or a folder containing it); see [docs/salad_dataset_format.md](../docs/salad_dataset_format.md).
+`inspect_dataset` rejects a folder that is neither.
 
 Without GSV-Cities, train from images on Pittsburgh + MSLS (1.2M images; a feature cache would need about 415 GB):
 

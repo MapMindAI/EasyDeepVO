@@ -10,7 +10,6 @@ EasyDeepVO/
 ├── docs/                      This documentation
 ├── artifacts/Dockerfile       Host image: VGGT-μ env + rknn-toolkit2 env (CI: .github/workflows/docker.yml)
 ├── artifacts/salad_requirements.txt  Extra pip dependencies of salad/ (training, tests)
-├── examples/salad_places/     Tiny synthetic places.json manifest, config and images for the SALAD dataloader
 │
 ├── vggt_mu/                   Metric VO with VGGT-μ in onnxruntime (needs the vggtmu package for its solver)
 │   ├── README.md
