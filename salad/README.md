@@ -243,6 +243,9 @@ python vggt_mu/benchmark_map_selection.py --data-root data/vggt_mu_map_selection
     --output-dir output/salad/localization
 ```
 
+The pairs, and the sessions to keep out of training, are in
+[docs/localization_benchmark_dataset.md](../docs/localization_benchmark_dataset.md).
+
 `salad_retrieval` ranks the whole map by SALAD similarity, `salad_retrieval_near` the frames near the prior; both
 keep the spacing rule and frame counts of `retrieval` / `retrieval_near`, and the pose conditioning and solver are
 unchanged. Each image runs the encoder once for its pose tokens, class token and SALAD descriptor; map descriptors are

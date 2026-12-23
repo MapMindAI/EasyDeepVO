@@ -78,11 +78,12 @@ python vggt_mu/benchmark_map_selection.py  # data/vggt_mu_map_selection -> outpu
 ```
 
 Runs the full PyTorch model on each query with the map frames every strategy of `map_frame_selection.py` picks; the
-module docstrings have the strategies, the method and the dataset layout. `--priors` sets the prior's error as
-METRES:DEGREES (default 1:15), `--counts` the map frames per query (default 5), `--query-step` the share of queries
-used (default every 5th), and `--pairs` / `--strategies` a subset. `--previous-query image pose` also runs each
-strategy with the last query's image added, without its pose and with the pose estimated for it; the last query is at
-least `--previous-min-delta` METRES:DEGREES away (default 0.5:15, either one is enough).
+module docstrings have the strategies, the method and the dataset layout; the pairs and their source sessions are in
+[docs/localization_benchmark_dataset.md](../docs/localization_benchmark_dataset.md). `--priors` sets the prior's error
+as METRES:DEGREES (default 1:15), `--counts` the map frames per query (default 5), `--query-step` the share of queries
+used (default every 5th), and `--pairs` / `--strategies` a subset. `--previous-query image pose` also runs each strategy
+with the last query's image added, without its pose and with the pose estimated for it; the last query is at least
+`--previous-min-delta` METRES:DEGREES away (default 0.5:15, either one is enough).
 
 `--salad-checkpoint` (a [salad/](../salad/README.md) checkpoint) adds `salad_retrieval` and `salad_retrieval_near`: the
 class-token retrieval strategies with SALAD descriptors from the same encoder pass.
