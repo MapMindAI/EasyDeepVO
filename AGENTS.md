@@ -19,8 +19,9 @@ the conflict when they do.
      restate the code, narrate the task, or reference the PR or a caller. One short line, not a paragraph.
 6. **Destructive-action discipline.** No force-push, `git reset --hard`, branch deletion or `--no-verify` without
    explicit user confirmation in the session. In addition:
-   - The VGGT-μ export `vggt_mu/models/vggtmu.onnx` is tracked with git-lfs (`.gitattributes`). Write other
-     derived models, including RKNN models, under the git-ignored `output/`.
+   - The VGGT-μ export `vggt_mu/models/vggtmu.onnx` and the SALAD head `salad/models/salad_medium_head.onnx` are
+     tracked with git-lfs (`.gitattributes`). Write other derived models, including RKNN models, under the
+     git-ignored `output/`.
    - Never commit or overwrite anything under `data/` or `output/` unless the user asks: they hold
      local datasets and results, not repo content.
 7. **Scope discipline.**

@@ -13,6 +13,7 @@ from .config import TrainConfig
 from .dataset.places import ImageList, RetrievalSet, worker_init
 from .model.encoder import EncoderFeatures, SharedEncoder, autocast
 from .model.head import SaladHead
+from .model.onnx_descriptor import OnnxDescriptor
 
 RECALL_AT = (1, 5, 10)
 
@@ -63,7 +64,7 @@ def image_features(
 @torch.no_grad()
 def describe(
     features: Iterator[EncoderFeatures],
-    heads: dict[str, SaladHead],
+    heads: dict[str, SaladHead | OnnxDescriptor],
     with_baselines: bool,
     device: torch.device,
     precision: str,
@@ -79,7 +80,7 @@ def describe(
             synchronize(device)
             start = time.perf_counter()
             with autocast(device, precision):
-                descriptor = head(batch.patch_tokens, batch.class_token)
+                descriptor = head.describe(batch)
             synchronize(device)
             timing[name] = timing.get(name, 0.0) + time.perf_counter() - start
             outputs.setdefault(name, []).append(descriptor.float().cpu())
@@ -118,7 +119,7 @@ def recalls(predictions: torch.Tensor, positives: list[np.ndarray], ks=RECALL_AT
 def evaluate_set(
     retrieval_set: RetrievalSet,
     features_of: FeatureSource,
-    heads: dict[str, SaladHead],
+    heads: dict[str, SaladHead | OnnxDescriptor],
     with_baselines: bool,
     device: torch.device,
     precision: str,

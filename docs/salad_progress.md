@@ -24,6 +24,7 @@ on them is next.
 | 2026-12-22 | `salad/model/` and `salad/dataset/` subpackages; simplify pass | Dataset CLIs run as `python -m salad.dataset.<name>`; the places manifest writer moved next to its reader in `dataset/places.py`; `MetricLoss` takes its four scalars, so `model/` no longer imports the training config. 65 tests pass |
 | 2026-12-22 | Localization benchmark of the four runs; benchmark scenes held out | Without a prior, SALAD (Pittsburgh + MSLS run) raises covered-query recall <0.25 m from 39.2% (class token) to 54.2%; with a 1 m / 15° prior all methods are within 1.5 points. The COLMAP runs trained on the benchmark's map and query sessions; `filter_places.py` drops those 7 sessions and 7 more of the same garden and office (14 cities) |
 | 2026-12-23 | Run 5: COLMAP + Pittsburgh + MSLS without the 14 benchmark cities | R@1 Pitts30k-test 84.04, MSLS-val 79.81; localization without a prior 56.5 / 58.9 / 62.7% (covered queries, <0.25 / 0.5 / 1 m), 2.3 points over the Pittsburgh + MSLS run and within a point of the leaked runs. Benchmark pairs and held-out sessions: [localization_benchmark_dataset.md](localization_benchmark_dataset.md) |
+| 2026-12-23 | Run 5 head to ONNX (`salad/models/salad_medium_head.onnx`, 4.8 MiB); `evaluate.py --onnx` | Max difference to PyTorch fp32 about 1e-7; on 200 Pitts30k-test queries (5,763 database images) the ONNX head and the checkpoint both give R@1/5/10 84.0 / 93.0 / 95.5. An image-to-descriptor ONNX with the encoder (332 MiB) was dropped as too large for the repo |
 
 ## Next steps
 

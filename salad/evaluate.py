@@ -5,10 +5,11 @@ Descriptors, all L2-normalized and compared by inner product (cosine similarity)
 - E1 mean_patch: the mean of the DINOv3 patch tokens.
 - E2 class_mean_patch: [normalized class token | normalized mean patch token].
 - one per --checkpoint: its SALAD head (small, medium or large).
+- one per --onnx: a SALAD head exported by salad.export_onnx, in onnxruntime (fp32) on the PyTorch encoder's tokens.
 
 The encoder runs once per image and every method reuses its features. Datasets: the held-out GSV-Cities places of
-the first checkpoint's training split (--data-root) and any --val-set in the official SALAD evaluation format.
-Search is exact, in query and database chunks to bound memory. Writes <output-dir>/results.csv and summary.md.
+the first checkpoint's (or ONNX file's) training split (--data-root) and any --val-set in the official SALAD evaluation
+format. Search is exact, in query and database chunks to bound memory. Writes <output-dir>/results.csv and summary.md.
 """
 
 import argparse
@@ -25,6 +26,7 @@ from .config import TrainConfig
 from .dataset.places import build_index, internal_val_set, load_external_set, parse_val_set, split_places
 from .model.checkpoint import load_head, load_vggtmu
 from .model.encoder import SharedEncoder
+from .model.onnx_descriptor import OnnxDescriptor
 from .retrieval import evaluate_set, image_features
 
 logger = get_logger(__name__)
@@ -40,6 +42,7 @@ def markdown_table(rows: list[dict]) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--checkpoint", type=Path, nargs="*", default=[], help="SALAD checkpoints, e.g. best_r1.pt")
+    parser.add_argument("--onnx", type=Path, nargs="*", default=[], help="SALAD heads from salad.export_onnx")
     parser.add_argument(
         "--data-root", type=Path, help="GSV-Cities folder or places manifest, for the held-out places of the split"
     )
@@ -64,6 +67,9 @@ def main() -> None:
         name = name if name not in heads else f"{name}_{path.parent.name}"
         heads[name] = head.to(device)
         infos.append(info)
+    for path in args.onnx:
+        heads[f"onnx_{path.stem}"] = OnnxDescriptor(path, device)
+        infos.append(heads[f"onnx_{path.stem}"].info)
     overrides = {"image_height": args.image_height, "image_width": args.image_width, "precision": args.precision}
     config = replace(
         TrainConfig(**infos[0]["train_config"]) if infos else TrainConfig(),

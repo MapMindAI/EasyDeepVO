@@ -80,10 +80,13 @@ with more patches than clusters work (224x224: 196 patches, 256x224: 224, 144x25
 | `config.py` | `TrainConfig`, the fields of `configs/*.yaml` |
 | `retrieval.py` | Descriptors of a retrieval set, exact search, Recall@k (training validation and evaluation) |
 | `train.py`, `evaluate.py` | The training and evaluation CLIs (`python -m salad.train`, `python -m salad.evaluate`) |
+| `export_onnx.py` | CLI: a checkpoint's head to ONNX (`python -m salad.export_onnx`) |
+| `models/salad_medium_head.onnx` | Run 5 (`train_20261222_101318`, best R@1 epoch 3) head, 4.8 MiB (git-lfs) |
 | `model/encoder.py` | `SharedEncoder`: the frozen VGGT-μ, the DINOv3 tokens before `encoder_proj`, and the pose tokens from them |
 | `model/head.py` | `SaladHead`, `log_sinkhorn`, the three presets |
 | `model/loss.py` | Multi-similarity loss and miner (pytorch-metric-learning), mined-pair statistics |
 | `model/checkpoint.py` | Loading VGGT-μ (EasyDeepVO's `load_model`) and a head from a checkpoint |
+| `model/onnx_descriptor.py` | `OnnxDescriptor`: an exported head in onnxruntime |
 | `dataset/places.py` | Places index (places.json manifest or GSV-Cities), place split, in-city batch sampler, image loading, external validation sets |
 | `dataset/feature_cache.py` | The cached-features format and the datasets reading it |
 | `dataset/extract_features.py`, `dataset/inspect_dataset.py` | CLIs: write the feature cache; check a dataset without training (`python -m salad.dataset.<name>`) |
@@ -233,6 +236,22 @@ Recall@1/5/10, descriptor dimension, bytes per image (fp32), encoder and head ti
 memory in `results.csv` and `summary.md`. Search is exact inner product in 4096 x 4096 chunks (no FAISS needed).
 `--data-root` evaluates the held-out places of the first checkpoint's split (with a warning if the recomputed split
 differs from the checkpoint's).
+
+`--onnx salad/models/salad_medium_head.onnx` adds `onnx_<file stem>`: an exported head in onnxruntime (fp32) on the
+same PyTorch encoder tokens; it can stand in for `--checkpoint`, as the file carries the checkpoint's training
+configuration. On 200 Pitts30k-test queries it gives the same Recall@1/5/10 as its checkpoint (84.0 / 93.0 / 95.5).
+
+## ONNX export
+
+```bash
+python -m salad.export_onnx --checkpoint output/salad/train_20261222_101318/best_r1.pt
+# -> salad/models/salad_medium_head.onnx
+```
+
+Exports the head only: `patch_tokens` (B, P, 768) and `class_token` (B, 768), the normalized DINOv3 tokens before
+`encoder_proj`, to `descriptor` (B, D). The batch is dynamic; P is fixed by the training image size (224 at 256x224).
+The checkpoint's information is in the ONNX metadata key `salad_checkpoint` (JSON). The export is checked against
+PyTorch in fp32 (largest difference about 1e-7).
 
 ## Localization with SALAD map frame selection
 
