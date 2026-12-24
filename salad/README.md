@@ -81,7 +81,7 @@ with more patches than clusters work (224x224: 196 patches, 256x224: 224, 144x25
 | `retrieval.py` | Descriptors of a retrieval set, exact search, Recall@k (training validation and evaluation) |
 | `train.py`, `evaluate.py` | The training and evaluation CLIs (`python -m salad.train`, `python -m salad.evaluate`) |
 | `export_onnx.py` | CLI: a checkpoint's head to ONNX (`python -m salad.export_onnx`) |
-| `models/salad_medium_head.onnx` | Run 5 (`train_20261222_101318`, best R@1 epoch 3) head, 4.8 MiB (git-lfs) |
+| `models/salad_medium_head.onnx` | Run 6 (`train_20261223_014947`, 20 epochs, best R@1 epoch 20) head, 4.8 MiB (git-lfs) |
 | `model/encoder.py` | `SharedEncoder`: the frozen VGGT-μ, the DINOv3 tokens before `encoder_proj`, and the pose tokens from them |
 | `model/head.py` | `SaladHead`, `log_sinkhorn`, the three presets |
 | `model/loss.py` | Multi-similarity loss and miner (pytorch-metric-learning), mined-pair statistics |
@@ -244,7 +244,7 @@ configuration.
 ## ONNX export
 
 ```bash
-python -m salad.export_onnx --checkpoint output/salad/train_20261222_101318/best_r1.pt
+python -m salad.export_onnx --checkpoint output/salad/train_20261223_014947/best_r1.pt
 # -> salad/models/salad_medium_head.onnx
 ```
 

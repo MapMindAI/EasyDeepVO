@@ -29,7 +29,7 @@ EasyDeepVO/
 │   ├── retrieval.py           Descriptors, exact search and recall
 │   ├── train.py, evaluate.py  CLIs (python -m salad.train / salad.evaluate)
 │   ├── export_onnx.py         CLI: a checkpoint's head to ONNX
-│   ├── models/salad_medium_head.onnx  The exported run 5 head (git-lfs)
+│   ├── models/salad_medium_head.onnx  The exported run 6 head (git-lfs)
 │   ├── model/                 encoder.py (shared frozen encoder), head.py (SALAD head), loss.py,
 │   │                          checkpoint.py (loading VGGT-μ and a head), onnx_descriptor.py (exported head)
 │   ├── dataset/               places.py: places index (manifest / GSV-Cities), split, sampler, validation sets
