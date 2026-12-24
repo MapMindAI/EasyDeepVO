@@ -8,7 +8,7 @@ ONNX and run in onnxruntime. Benchmark against DA3: [wiki](https://github.com/Ma
 | `run_vggt_mu_onnx.py` | Runs a folder of images through the model in windows of N frames sharing one frame; writes a TUM trajectory in metres and per-frame intrinsics |
 | `benchmark_localization.py` | Localizes query frames from their retrieved map frames (known poses) and scores them against ground truth and the EdgeMap localizer |
 | `analyze_localization_uncertainty.py` | Checks the confidence and covariance of the benchmark's query poses against the ground-truth error: confidence vs error, chi-squared coverage, whitened-error plots |
-| `map_frame_selection.py` | Strategies that pick a query's map frames from a rough pose prior: distance, covisibility, coverage, baseline, retrieval |
+| `map_frame_selection.py` | Strategies that pick a query's map frames from a rough pose prior: distance, covisibility, coverage, baseline, retrieval (class token or SALAD) |
 | `benchmark_map_selection.py` | Localizes the same queries with each strategy's map frames and compares their accuracy |
 | `benchmark_map_features.py` | Localizes queries from map frame features computed offline (whole map or small groups) plus a few loop steps, against the normal model |
 | `pytorch_model.py` | Loads the PyTorch model in fp32 and conditions it on known map poses; shared with `vggt_rk3588/` |
@@ -78,15 +78,20 @@ python vggt_mu/benchmark_map_selection.py  # data/vggt_mu_map_selection -> outpu
 ```
 
 Runs the full PyTorch model on each query with the map frames every strategy of `map_frame_selection.py` picks; the
-module docstrings have the strategies, the method and the dataset layout. `--priors` sets the prior's error as
-METRES:DEGREES (default 1:15), `--counts` the map frames per query (default 5), `--query-step` the share of queries
-used (default every 5th), and `--pairs` / `--strategies` a subset. `--previous-query image pose` also runs each
-strategy with the last query's image added, without its pose and with the pose estimated for it; the last query is at
-least `--previous-min-delta` METRES:DEGREES away (default 0.5:15, either one is enough).
+module docstrings have the strategies, the method and the dataset layout; the pairs and their source sessions are in
+[docs/localization_benchmark_dataset.md](../docs/localization_benchmark_dataset.md). `--priors` sets the prior's error
+as METRES:DEGREES (default 1:15), `--counts` the map frames per query (default 5), `--query-step` the share of queries
+used (default every 5th), and `--pairs` / `--strategies` a subset. `--previous-query image pose` also runs each strategy
+with the last query's image added, without its pose and with the pose estimated for it; the last query is at least
+`--previous-min-delta` METRES:DEGREES away (default 0.5:15, either one is enough).
 
-Writes `results.csv` (picked frames, pose and errors per run; rows already there are not run again, so use a new
-`--output-dir` after changing the model, the image size, `--previous-min-delta` or a strategy) and `summary.md` (recall
-and median errors, with the queries no map frame is near scored apart).
+`--salad-checkpoint` (a [salad/](../salad/README.md) checkpoint) adds `salad_retrieval` and `salad_retrieval_near`: the
+class-token retrieval strategies with SALAD descriptors from the same encoder pass.
+
+Writes `results.csv` (picked frames, selection time, pose and errors per run; rows already there are not run again,
+so use a new `--output-dir` after changing the model, the image size, `--previous-min-delta` or a strategy) and
+`summary.md` (recall, median errors and selection time, with the queries no map frame is near scored apart, the query
+coverage and the SALAD head's time).
 
 ## Precomputed map features benchmark
 

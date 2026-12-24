@@ -19,8 +19,9 @@ the conflict when they do.
      restate the code, narrate the task, or reference the PR or a caller. One short line, not a paragraph.
 6. **Destructive-action discipline.** No force-push, `git reset --hard`, branch deletion or `--no-verify` without
    explicit user confirmation in the session. In addition:
-   - The VGGT-μ export `vggt_mu/models/vggtmu.onnx` is tracked with git-lfs (`.gitattributes`). Write other
-     derived models, including RKNN models, under the git-ignored `output/`.
+   - The VGGT-μ export `vggt_mu/models/vggtmu.onnx` and the SALAD head `salad/models/salad_medium_head.onnx` are
+     tracked with git-lfs (`.gitattributes`). Write other derived models, including RKNN models, under the
+     git-ignored `output/`.
    - Never commit or overwrite anything under `data/` or `output/` unless the user asks: they hold
      local datasets and results, not repo content.
 7. **Scope discipline.**
@@ -39,14 +40,16 @@ the conflict when they do.
 
 ## What this repo is
 
-EasyDeepVO is metric visual odometry with VGGT-μ exported to ONNX and run in onnxruntime. It contains no training
-code; the pose solver comes from the [vggt-mu](https://github.com/davnords/vggt-mu) package on `PYTHONPATH`.
+EasyDeepVO is metric visual odometry with VGGT-μ exported to ONNX and run in onnxruntime. Its only training code is
+the SALAD retrieval head on the frozen encoder (`salad/`); the pose solver comes from the
+[vggt-mu](https://github.com/davnords/vggt-mu) package on `PYTHONPATH`.
 The earlier DepthAnything3 (DA3) code (`da3_slam/`, `da3_mvs/`, `da3_vo/`, `benchmark/`, `rdk/`) is archived in
 release [da3-v1.0](https://github.com/MapMindAI/EasyDeepVO/releases/tag/da3-v1.0); don't re-add it here.
 
 | Folder | What it does | Entry point |
 | --- | --- | --- |
 | `vggt_mu/` | Metric VO with VGGT-μ: windows of N frames in onnxruntime, vggt-mu's pose solver; localization, map frame selection and precomputed map feature benchmarks; ONNX export | `python vggt_mu/run_vggt_mu_onnx.py ...` |
+| `salad/` | SALAD place recognition head on the frozen VGGT-μ encoder: GSV-Cities training, retrieval evaluation, feature cache | `python -m salad.train ...` |
 | `vggt_rk3588/` | VGGT-μ on the RK3588 NPU: static ONNX, RKNN conversion (per-frame encoder, rest), on-board benchmarks (in progress) | `python vggt_rk3588/benchmark_npu.py ...` (on the board) |
 | `artifacts/` | `Dockerfile`: host image with the VGGT-μ env and an rknn-toolkit2 env (CI: `docker.yml`) | `docker build -f artifacts/Dockerfile .` |
 | `common/` | Shared helpers: `geometry.py` (pose alignment, map-frame covariances), `logging_utils.py` | imported |
@@ -75,7 +78,9 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q common/tests
 ```
 
 `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` avoids failures from globally installed pytest plugins (e.g. ROS `launch`
-plugins). `vggt_mu/` has no automated tests: say so when you change it rather than claiming it is verified.
+plugins). `salad/` has its own suite (`python -m pytest -q salad/tests`, needs vggt-mu and
+`artifacts/salad_requirements.txt`); the rest of `vggt_mu/` has no automated tests: say so when you change it rather
+than claiming it is verified.
 
 ## Code conventions
 
@@ -83,6 +88,8 @@ plugins). `vggt_mu/` has no automated tests: say so when you change it rather th
   quote style.
 - **Imports work two ways**. Modules use a `try: from .x import ...` / `except ImportError: from x import ...`
   pattern so a file runs both as a package member and as a script. Keep that pattern when adding imports.
+  Exception: `salad/` is a package (subpackages `model/`, `dataset/`) run with `python -m salad.<module>` from the
+  repo root; it imports `vggt_mu.*` and `common.*` absolutely, so the repo root must be on `sys.path`.
 - **Logging**: use `get_logger(__name__)` from `common.logging_utils`; call `configure_logging()` only in
   `__main__` blocks. No `print`.
 - **Pose conventions**: pose names always carry the direction suffix (`_c2w`, `_w2c`). Intrinsics are 3x3 `K` in
@@ -94,9 +101,14 @@ plugins). `vggt_mu/` has no automated tests: say so when you change it rather th
 
 - `README.md` – project overview and quick start
 - `vggt_mu/README.md` – VGGT-μ ONNX export, VO and localization benchmark
+- `salad/README.md` – SALAD head: training, evaluation, feature cache, SALAD map frame selection
+- `docs/salad_dataset_format.md` – SALAD training places manifest format (`places.json`) and its dataloader
 - `docs/README.md` – index of the docs below
 - `docs/repo_structure.md` – directory and file map
 - `docs/development.md` – environment, tests, style, known gaps
+- `docs/localization_benchmark_dataset.md` – localization benchmark pairs, their source sessions, sessions to hold
+  out of training
+- `docs/salad_progress.md` – SALAD status, verification log, next steps
 - `docs/vggt_rk3588_progress.md` – RK3588 step-by-step log, dead ends, next steps
 - Benchmark results live on the wiki, not in the repo: [VGGT-μ vs DA3](https://github.com/MapMindAI/EasyDeepVO/wiki/Benchmark---VGGT-mu-vs-DA3), [VGGT-μ Localization](https://github.com/MapMindAI/EasyDeepVO/wiki/Benchmark---VGGT-mu-Localization), [VGGT-μ Precomputed Map Features](https://github.com/MapMindAI/EasyDeepVO/wiki/Benchmark---VGGT-mu-Precomputed-Map-Features), [VGGT-μ on the RK3588 NPU](https://github.com/MapMindAI/EasyDeepVO/wiki/Benchmark---VGGT-mu-RK3588).
   Charts go to the wiki's `images/`; don't commit them here.
