@@ -3,7 +3,6 @@
 from pathlib import Path
 
 import numpy as np
-import pytest
 
 from vggt_mu.map_frame_selection import PRIOR_FREE, SALAD_STRATEGIES, STRATEGIES, MapFrames, Selector
 
