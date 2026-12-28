@@ -31,6 +31,8 @@ python vggt_mu/run_vggt_mu_onnx.py --image-dir /path/to/images --frames 5 --widt
 A SALAD head trained on the frozen VGGT-μ encoder, for map frame retrieval from the same encoder pass as pose
 estimation: [salad/README.md](salad/README.md).
 
+To prepare COLMAP reconstructions as VGGT-μ training data: [vggt_mu_finetune/dataset_create/README.md](vggt_mu_finetune/dataset_create/README.md).
+
 # VGGT-μ on RK3588 (in progress)
 
 * [vggt_rk3588/README.md](vggt_rk3588/README.md)

@@ -45,6 +45,13 @@ ROS `launch_testing`). `salad/` has a pytest suite on synthetic inputs (needs vg
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q salad/tests
 ```
 
+So does `vggt_mu_finetune/dataset_create/` (needs `artifacts/vggt_mu_finetune_requirements.txt`; the loader tests are
+skipped without vggt-mu; not in CI):
+
+```bash
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q vggt_mu_finetune/dataset_create/tests
+```
+
 The rest of `vggt_mu/` has no automated tests: check it by running the scripts.
 
 ## Style
