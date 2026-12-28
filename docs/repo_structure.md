@@ -10,6 +10,7 @@ EasyDeepVO/
 ├── docs/                      This documentation
 ├── artifacts/Dockerfile       Host image: VGGT-μ env + rknn-toolkit2 env (CI: .github/workflows/docker.yml)
 ├── artifacts/salad_requirements.txt  Extra pip dependencies of salad/ (training, tests)
+├── artifacts/vggt_mu_finetune_requirements.txt  Extra pip dependencies of vggt_mu_finetune/dataset_create/
 │
 ├── vggt_mu/                   Metric VO with VGGT-μ in onnxruntime (needs the vggtmu package for its solver)
 │   ├── README.md
@@ -51,6 +52,13 @@ EasyDeepVO/
 │   ├── benchmark_query_npu.py CLI (board): the map-cache split's times (cache, query, per query)
 │   ├── localization_query_accuracy.py  CLI: VGGTMu.query vs the full model on the localization benchmark
 │   └── compare_poses.py       CLI: solved poses from the NPU outputs vs the reference
+│
+├── vggt_mu_finetune/          Preparing VGGT-μ fine-tuning
+│   └── dataset_create/        COLMAP scenes -> VGGT-μ training dataset (README.md)
+│       ├── convert_colmap_to_vggtmu.py  CLI: append scenes to a dataset, metadata only
+│       ├── validate_vggtmu_dataset.py   CLI: check a dataset and its images, refresh its summary
+│       ├── vggtmu_dataset.py  The dataset's files: registry, summary, atomic writes, pair statistics
+│       └── tests/             pytest suite, synthetic scenes, vggt-mu's own loader
 │
 └── common/                    Shared helpers, imported as common.* (repo root on sys.path)
     ├── geometry.py            Rotation projection, similarity alignment to the map, map-frame covariances

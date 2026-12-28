@@ -6,6 +6,7 @@
 | [development.md](development.md) | You are setting up an environment, running tests, or contributing |
 | [vggt_mu/README.md](../vggt_mu/README.md) | You are running, benchmarking or exporting VGGT-μ |
 | [salad/README.md](../salad/README.md) | You are training or evaluating the SALAD place recognition head |
+| [vggt_mu_finetune/dataset_create/README.md](../vggt_mu_finetune/dataset_create/README.md) | You are turning COLMAP scenes into a VGGT-μ training dataset |
 | [salad_dataset_format.md](salad_dataset_format.md) | You are preparing a training dataset or writing a places manifest |
 | [localization_benchmark_dataset.md](localization_benchmark_dataset.md) | You need the localization benchmark's query/map pairs, their source sessions, or the sessions to keep out of training |
 | [salad_progress.md](salad_progress.md) | You want the SALAD work's status, verification log and next steps |

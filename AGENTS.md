@@ -51,6 +51,7 @@ release [da3-v1.0](https://github.com/MapMindAI/EasyDeepVO/releases/tag/da3-v1.0
 | `vggt_mu/` | Metric VO with VGGT-μ: windows of N frames in onnxruntime, vggt-mu's pose solver; localization, map frame selection and precomputed map feature benchmarks; ONNX export | `python vggt_mu/run_vggt_mu_onnx.py ...` |
 | `salad/` | SALAD place recognition head on the frozen VGGT-μ encoder: GSV-Cities training, retrieval evaluation, feature cache | `python -m salad.train ...` |
 | `vggt_rk3588/` | VGGT-μ on the RK3588 NPU: static ONNX, RKNN conversion (per-frame encoder, rest), on-board benchmarks (in progress) | `python vggt_rk3588/benchmark_npu.py ...` (on the board) |
+| `vggt_mu_finetune/dataset_create/` | COLMAP scenes -> metadata-only training dataset for vggt-mu's loader: incremental converter, validator | `python vggt_mu_finetune/dataset_create/convert_colmap_to_vggtmu.py ...` |
 | `artifacts/` | `Dockerfile`: host image with the VGGT-μ env and an rknn-toolkit2 env (CI: `docker.yml`) | `docker build -f artifacts/Dockerfile .` |
 | `common/` | Shared helpers: `geometry.py` (pose alignment, map-frame covariances), `logging_utils.py` | imported |
 
@@ -79,8 +80,9 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q common/tests
 
 `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` avoids failures from globally installed pytest plugins (e.g. ROS `launch`
 plugins). `salad/` has its own suite (`python -m pytest -q salad/tests`, needs vggt-mu and
-`artifacts/salad_requirements.txt`); the rest of `vggt_mu/` has no automated tests: say so when you change it rather
-than claiming it is verified.
+`artifacts/salad_requirements.txt`), and so does `vggt_mu_finetune/dataset_create/` (`python -m pytest -q
+vggt_mu_finetune/dataset_create/tests`, needs `artifacts/vggt_mu_finetune_requirements.txt`, and vggt-mu for the loader
+tests); the rest of `vggt_mu/` has no automated tests: say so when you change it rather than claiming it is verified.
 
 ## Code conventions
 
@@ -102,6 +104,8 @@ than claiming it is verified.
 - `README.md` – project overview and quick start
 - `vggt_mu/README.md` – VGGT-μ ONNX export, VO and localization benchmark
 - `salad/README.md` – SALAD head: training, evaluation, feature cache, SALAD map frame selection
+- `vggt_mu_finetune/dataset_create/README.md` – COLMAP to VGGT-μ training dataset: usage, metadata, distortion
+  handling, loader behaviour
 - `docs/salad_dataset_format.md` – SALAD training places manifest format (`places.json`) and its dataloader
 - `docs/README.md` – index of the docs below
 - `docs/repo_structure.md` – directory and file map
