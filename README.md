@@ -32,6 +32,7 @@ A SALAD head trained on the frozen VGGT-μ encoder, for map frame retrieval from
 estimation: [salad/README.md](salad/README.md).
 
 To prepare COLMAP reconstructions as VGGT-μ training data: [vggt_mu_finetune/dataset_create/README.md](vggt_mu_finetune/dataset_create/README.md).
+To fine-tune its pose heads with LoRA on them: [vggt_mu_finetune/head_lora/README.md](vggt_mu_finetune/head_lora/README.md).
 
 # VGGT-μ on RK3588 (in progress)
 

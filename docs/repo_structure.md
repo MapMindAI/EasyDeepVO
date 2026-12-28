@@ -10,7 +10,7 @@ EasyDeepVO/
 ├── docs/                      This documentation
 ├── artifacts/Dockerfile       Host image: VGGT-μ env + rknn-toolkit2 env (CI: .github/workflows/docker.yml)
 ├── artifacts/salad_requirements.txt  Extra pip dependencies of salad/ (training, tests)
-├── artifacts/vggt_mu_finetune_requirements.txt  Extra pip dependencies of vggt_mu_finetune/dataset_create/
+├── artifacts/vggt_mu_finetune_requirements.txt  Extra pip dependencies of vggt_mu_finetune/
 ├── tools/day_to_night/         Jetson Orin FLUX 3 Klein distilled BF16 image editing
 │   ├── README.md              Cleanup, setup, automatic login, service and API usage
 │   ├── cleanup_jetson.sh, setup_jetson.sh, install_service.sh  Reproducible board administration
@@ -62,7 +62,13 @@ EasyDeepVO/
 │   ├── localization_query_accuracy.py  CLI: VGGTMu.query vs the full model on the localization benchmark
 │   └── compare_poses.py       CLI: solved poses from the NPU outputs vs the reference
 │
-├── vggt_mu_finetune/          Preparing VGGT-μ fine-tuning
+├── vggt_mu_finetune/          VGGT-μ fine-tuning
+│   ├── head_lora/             LoRA on the camera and relative pose heads (README.md)
+│   │   ├── adapters.py        LoRA as weight parametrizations, adapter checkpoints, merging
+│   │   ├── train.py           CLI (torchrun): vggt-mu's training loop on the adapters
+│   │   ├── validation.py      Relative pose AUC on fixed sequences of held-out scenes
+│   │   ├── sweep.sh, compare_runs.py  Runs over ranks and learning rates, and their table
+│   │   └── tests/             pytest suite, CPU, randomly initialized model
 │   └── dataset_create/        COLMAP scenes -> VGGT-μ training dataset (README.md)
 │       ├── convert_colmap_to_vggtmu.py  CLI: append scenes to a dataset, metadata only
 │       ├── validate_vggtmu_dataset.py   CLI: check a dataset and its images, refresh its summary
