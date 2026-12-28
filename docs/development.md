@@ -54,6 +54,15 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q vggt_mu_finetune/dataset_cr
 
 The rest of `vggt_mu/` has no automated tests: check it by running the scripts.
 
+The day-to-night API tests inject an editor and run without model weights or CUDA; install the HTTP/Pillow/test
+dependencies listed in `tools/day_to_night/requirements.txt`, then run:
+
+```bash
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q tools/day_to_night/tests common/tests
+```
+
+Deployment and GPU checks: [day_to_night_deployment.md](day_to_night_deployment.md).
+
 ## Style
 
 - `black` with `line-length = 120`, `skip-string-normalization = true` (`pyproject.toml`).

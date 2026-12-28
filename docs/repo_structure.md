@@ -11,6 +11,15 @@ EasyDeepVO/
 ├── artifacts/Dockerfile       Host image: VGGT-μ env + rknn-toolkit2 env (CI: .github/workflows/docker.yml)
 ├── artifacts/salad_requirements.txt  Extra pip dependencies of salad/ (training, tests)
 ├── artifacts/vggt_mu_finetune_requirements.txt  Extra pip dependencies of vggt_mu_finetune/dataset_create/
+├── tools/day_to_night/         Jetson Orin FLUX 3 Klein distilled BF16 image editing
+│   ├── README.md              Cleanup, setup, automatic login, service and API usage
+│   ├── cleanup_jetson.sh, setup_jetson.sh, install_service.sh  Reproducible board administration
+│   ├── environment.sh, run_server.sh  CUDA library paths and service entry point
+│   ├── requirements.txt, download_models.py  Pinned dependencies and SHA-256-checked BF16 weights
+│   ├── server.py, runtime.py, upsample_prompt.py  API, cached text encoding, separate prompt expansion
+│   ├── day_to_night_prompt.txt  Fixed geometry-preserving editing instruction
+│   ├── client.py              File/directory client with provenance sidecars
+│   └── tests/                API validation, concurrency, provenance and checked/private downloads
 │
 ├── vggt_mu/                   Metric VO with VGGT-μ in onnxruntime (needs the vggtmu package for its solver)
 │   ├── README.md
