@@ -24,7 +24,7 @@ class FakeEditor:
 @pytest.fixture
 def api():
     editor = FakeEditor()
-    with TestClient(server.create_app(lambda: editor)) as client:
+    with TestClient(server.create_app(editor)) as client:
         yield client, editor
 
 
@@ -77,30 +77,23 @@ def test_invalid_parameters(api, route, data, status):
     assert not editor.calls
 
 
-@pytest.mark.parametrize('contents,status', [(b'not an image', 415), (image_bytes((32, 32)), 422)])
+@pytest.mark.parametrize(
+    'contents,status', [(b'not an image', 415), (image_bytes(format='BMP'), 415), (image_bytes((32, 32)), 422)]
+)
 def test_invalid_images(api, contents, status):
     client, editor = api
     response = client.post('/v1/day-to-night', files={'image': ('day.png', contents)})
     assert response.status_code == status
     assert not editor.calls
-
-
-def test_large_upload_rejected_and_lock_released(api, monkeypatch):
-    client, editor = api
-    monkeypatch.setattr(server, 'MAX_UPLOAD_BYTES', 100)
-    response = client.post('/v1/day-to-night', files={'image': ('day.png', b'x' * 200)})
-    assert response.status_code == 413
-    monkeypatch.setattr(server, 'MAX_UPLOAD_BYTES', 16 * 1024 * 1024)
-    response = client.post('/v1/day-to-night', files={'image': ('day.png', image_bytes((64, 64)))})
-    assert response.status_code == 200
     assert not client.get('/health').json()['busy']
 
 
-def test_streamed_request_limit(api, monkeypatch):
-    client, _ = api
-    monkeypatch.setattr(server, 'MAX_UPLOAD_BYTES', 100)
+def test_request_limit(api, monkeypatch):
+    client, editor = api
+    monkeypatch.setattr(server, 'MAX_REQUEST_BYTES', 1000)
     response = client.post('/v1/day-to-night', files={'image': ('day.png', b'x' * 100000)})
     assert response.status_code == 413
+    assert not editor.calls
 
 
 def test_concurrent_requests_are_rejected():
@@ -113,7 +106,7 @@ def test_concurrent_requests_are_rejected():
             assert finish.wait(5)
             return super().edit(*arguments)
 
-    with TestClient(server.create_app(BlockingEditor)) as client:
+    with TestClient(server.create_app(BlockingEditor())) as client:
         responses = []
         worker = threading.Thread(
             target=lambda: responses.append(
@@ -139,7 +132,7 @@ def test_inference_failure_releases_lock():
         def edit(self, *arguments):
             raise RuntimeError('test failure')
 
-    with TestClient(server.create_app(FailingEditor)) as client:
+    with TestClient(server.create_app(FailingEditor()), raise_server_exceptions=False) as client:
         response = client.post('/v1/day-to-night', files={'image': ('day.png', image_bytes())})
         assert response.status_code == 500
         assert not client.get('/health').json()['busy']

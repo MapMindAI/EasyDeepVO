@@ -1,20 +1,19 @@
 """BF16 distilled FLUX 3 editing with independent prompt expansion and text encoding."""
 
-import hashlib
 import os
 import sys
-from collections import OrderedDict
+from functools import lru_cache
 from pathlib import Path
+
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from common.logging_utils import get_logger
 
 try:
     from .download_models import MODEL_REVISION, UPSAMPLER_REVISION
-    from .upsample_prompt import PromptUpsampler
 except ImportError:
     from download_models import MODEL_REVISION, UPSAMPLER_REVISION
-    from upsample_prompt import PromptUpsampler
 
 logger = get_logger(__name__)
 INFERENCE_STEPS = 16
@@ -25,6 +24,7 @@ class FluxEditor:
     def __init__(self):
         import torch
         from diffusers import ModularPipeline
+        from transformers import AutoProcessor, Qwen3_5ForConditionalGeneration
 
         if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():
             raise RuntimeError('A CUDA GPU with BF16 support is required')
@@ -55,51 +55,43 @@ class FluxEditor:
                 raise RuntimeError(f'Model components failed to load: {missing}')
             pipeline.to('cuda')
         logger.info('Loading prompt upsampler')
-        self.prompt_upsampler = PromptUpsampler(upsampler_directory)
-        self.caption_cache = OrderedDict()
-        self.embedding_cache = OrderedDict()
+        self.upsampler_processor = AutoProcessor.from_pretrained(upsampler_directory, local_files_only=True)
+        self.upsampler = Qwen3_5ForConditionalGeneration.from_pretrained(
+            upsampler_directory,
+            dtype=torch.bfloat16,
+            device_map='cuda',
+            local_files_only=True,
+            attn_implementation='sdpa',
+        ).eval()
+        self.expand_prompt = lru_cache(maxsize=8)(self.expand_prompt)
         logger.info(
             'Loaded distilled FLUX 3: BF16, %d steps, batch size 1; %.1f GiB CUDA allocations',
             INFERENCE_STEPS,
             torch.cuda.memory_allocated() / 1024**3,
         )
 
-    @staticmethod
-    def remember(cache, key, value):
-        cache[key] = value
-        cache.move_to_end(key)
-        while len(cache) > 8:
-            cache.popitem(last=False)
-        return value
-
-    def expand_prompt(self, image, prompt):
-        key = hashlib.sha256(prompt.encode() + str(image.size).encode() + image.tobytes()).hexdigest()
-        if key in self.caption_cache:
-            self.caption_cache.move_to_end(key)
-            return self.caption_cache[key]
+    def expand_prompt(self, pixels, size, prompt):
         import torch
+        from diffusers.modular_pipelines.flux3.prompt_upsampler import prepare_references, upsample_prompt
 
+        references = prepare_references(Image.frombytes('RGB', size, pixels))
         torch.cuda.empty_cache()
-        caption = self.prompt_upsampler.expand(image, prompt).strip()
+        caption = upsample_prompt(
+            self.upsampler, self.upsampler_processor, prompt, images=references, max_new_tokens=512
+        ).strip()
         torch.cuda.empty_cache()
         if not caption:
             raise RuntimeError('Prompt expansion returned an empty caption')
-        return self.remember(self.caption_cache, key, caption)
+        return caption
 
     def edit(self, image, prompt, seed, prompt_is_caption=False):
         import torch
 
-        caption = prompt if prompt_is_caption else self.expand_prompt(image, prompt)
         with torch.inference_mode():
-            if caption in self.embedding_cache:
-                self.embedding_cache.move_to_end(caption)
-                embeddings = self.embedding_cache[caption].to('cuda')
-            else:
-                embeddings = self.text_pipeline(prompt=caption, output='prompt_embeds')
-                self.remember(self.embedding_cache, caption, embeddings.cpu())
+            caption = prompt if prompt_is_caption else self.expand_prompt(image.tobytes(), image.size, prompt)
             result = self.pipeline(
                 image=image,
-                prompt_embeds=embeddings,
+                prompt_embeds=self.text_pipeline(prompt=caption, output='prompt_embeds'),
                 generator=torch.Generator(device='cpu').manual_seed(seed),
                 num_inference_steps=INFERENCE_STEPS,
                 num_images_per_prompt=1,

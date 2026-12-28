@@ -16,7 +16,7 @@ EasyDeepVO/
 │   ├── cleanup_jetson.sh, setup_jetson.sh, install_service.sh  Reproducible board administration
 │   ├── environment.sh, run_server.sh  CUDA library paths and service entry point
 │   ├── requirements.txt, download_models.py  Pinned dependencies and SHA-256-checked BF16 weights
-│   ├── server.py, runtime.py, upsample_prompt.py  API, cached text encoding, separate prompt expansion
+│   ├── server.py, runtime.py  API; model loading, prompt expansion and editing
 │   ├── day_to_night_prompt.txt  Fixed geometry-preserving editing instruction
 │   ├── client.py              File/directory client with provenance sidecars
 │   └── tests/                API validation, concurrency, provenance and checked/private downloads

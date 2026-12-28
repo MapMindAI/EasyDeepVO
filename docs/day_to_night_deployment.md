@@ -18,7 +18,8 @@ upsampler weights use the SD card. A 256 GB or larger NVMe remains the preferred
   preferring newer user-site cuBLAS libraries caused `CUBLAS_STATUS_ALLOC_FAILED`.
 - The initial accelerated Hub downloader stalled. Standard HTTPS works; parallel aria2 transfers use SHA-256
   verification and resume partial downloads.
-- The checks below ran before the final cleanup of this folder; the cleaned-up version is not yet redeployed.
+- The checks below ran before this folder was simplified (including removal of the embedding cache); the current
+  version is not yet redeployed.
 - Local API, downloader and shared-helper tests: 22 passed in an isolated environment and on the board's Python 3.10
   environment.
 - Diffusers 0.43.0 requires Python 3.11 in its package metadata. Its unchanged official wheel was installed with a

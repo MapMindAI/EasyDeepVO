@@ -6,7 +6,7 @@ Serve `black-forest-labs/flux-3-image-klein` through two image-editing APIs:
 | --- | --- | --- |
 | `POST /v1/edit` | `image`, `prompt`, optional `seed`, `maximum_edge`, `prompt_is_caption` | Arbitrary image edit; expands the prompt using the reference image |
 | `POST /v1/day-to-night` | `image`, optional `seed`, `maximum_edge` | Uses [day_to_night_prompt.txt](day_to_night_prompt.txt) and expands it for the image |
-| `GET /health` | — | Model revision, readiness, GPU occupancy and inference defaults |
+| `GET /health` | — | Model revision, GPU occupancy and inference defaults; answers once the models are loaded |
 | `GET /docs` | — | Interactive API reference |
 
 The day-to-night route is a prompt preset on the original checkpoint, not trained weights. Training a day-to-night
@@ -23,14 +23,13 @@ Diffusers pads to its internal grid and crops back to the resized reference dime
 processed resolution; use the recorded dimensions to scale image intrinsics.
 
 Only one request uses the GPU at a time; another receives HTTP 429 with `Retry-After: 5`. Accepted inputs are JPEG,
-PNG and WebP, at most 16 MiB and 32 megapixels, with sides at least 64 pixels and aspect ratio at most 12:1.
+PNG and WebP, at most 16 MiB per request and 32 megapixels, with sides at least 64 pixels and aspect ratio at most 12:1.
 The server binds port 8000 on all interfaces and provides unauthenticated access for a trusted LAN.
 
 Prompt expansion runs as a separate stage using the official BF16 9B upsampler, with greedy decoding and a
 512-token limit. Both models stay loaded; scratch allocations are released between expansion and diffusion.
-Eight expanded captions are cached by image pixels and instruction; eight text embeddings
-are cached by expanded caption. A shared night-time instruction alone does not justify sharing embeddings across
-different scene captions. The raw route can accept an already expanded caption with `prompt_is_caption=true`.
+The last eight expanded captions are cached by image pixels and instruction, so changing only the seed skips expansion.
+The raw route can accept an already expanded caption with `prompt_is_caption=true`.
 
 Weights and the Diffusers implementation are pinned in [download_models.py](download_models.py) and
 [requirements.txt](requirements.txt). Large downloads use parallel HTTPS through aria2 and check the Hub's SHA-256
