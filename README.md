@@ -36,3 +36,8 @@ To prepare COLMAP reconstructions as VGGT-μ training data: [vggt_mu_finetune/da
 # VGGT-μ on RK3588 (in progress)
 
 * [vggt_rk3588/README.md](vggt_rk3588/README.md)
+
+# Day-to-night dataset images
+
+Jetson Orin deployment of distilled FLUX 3 Klein with raw image/prompt editing and a fixed day-to-night preset:
+[tools/day_to_night/README.md](tools/day_to_night/README.md).

@@ -1,0 +1,7 @@
+.venv/
+*.env
+*.local.md
+*.png
+*.jpg
+*.json
+!*.example.json
