@@ -39,4 +39,8 @@ upsampler weights use the SD card. A 256 GB or larger NVMe remains the preferred
   uploads a dataset image and writes a PNG plus its provenance sidecar; repeated preset requests reuse the caption
   and embedding caches.
 
+The log above used the first, brighter preset prompt. On 2026-12-29 the current dark prompt was checked on four outdoor
+frames sent through `/v1/edit`: median grey level 6–9 of 255, against 12 in real night images of the same place and 41
+with the first prompt. Lamp positions are invented.
+
 The preset is prompt-based; no day-to-night weight training was performed.
