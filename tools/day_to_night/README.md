@@ -10,9 +10,10 @@ Serve `black-forest-labs/flux-3-image-klein` through two image-editing APIs:
 | `GET /docs` | — | Interactive API reference |
 
 The day-to-night route is a prompt preset on the original checkpoint, not trained weights. Training a day-to-night
-LoRA requires training data and the separate base checkpoint. The preset asks for unchanged scene geometry;
-generative editing can still move features or alter text, so inspect outputs before reusing pose labels.
-Edit `day_to_night_prompt.txt` and restart the service to change the preset.
+LoRA requires training data and the separate base checkpoint. The preset asks for a severely underexposed greyscale
+night with a few glaring lamps, and for unchanged scene geometry; generative editing can still move features or alter
+text, so inspect outputs before reusing pose labels. Edit `day_to_night_prompt.txt` and restart the service to change
+the preset.
 
 ## Configuration
 
