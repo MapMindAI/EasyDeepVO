@@ -60,7 +60,7 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q vggt_mu_finetune/head_lora/
 
 The rest of `vggt_mu/` has no automated tests: check it by running the scripts.
 
-The day-to-night API tests inject an editor and run without model weights or CUDA; install the HTTP/Pillow/test
+The day-to-night tests inject a fake editor and run without model weights or CUDA; install the Pillow/test
 dependencies listed in `tools/day_to_night/requirements.txt`, then run:
 
 ```bash

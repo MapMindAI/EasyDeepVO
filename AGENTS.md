@@ -56,7 +56,7 @@ release [da3-v1.0](https://github.com/MapMindAI/EasyDeepVO/releases/tag/da3-v1.0
 | `vggt_mu_finetune/head_lora/` | LoRA fine-tuning of VGGT-μ's camera and relative pose heads on those datasets, encoder and trunk frozen; rank / learning rate sweep | `bash vggt_mu_finetune/head_lora/sweep.sh` |
 | `artifacts/` | `Dockerfile`: host image with the VGGT-μ env and an rknn-toolkit2 env (CI: `docker.yml`) | `docker build -f artifacts/Dockerfile .` |
 | `common/` | Shared helpers: `geometry.py` (pose alignment, map-frame covariances), `logging_utils.py` | imported |
-| `tools/day_to_night/` | Jetson Orin FLUX 3 Klein BF16 editing API and fixed day-to-night preset; setup and cleanup scripts | `bash tools/day_to_night/run_server.sh` |
+| `tools/day_to_night/` | Local CUDA FLUX 3 Klein BF16 day-to-night preset, batched/non-batch prompt expansion, resumable MegaDepth runner | `bash tools/day_to_night/run_day_to_night.sh` |
 
 Shared helpers go in `common/`, imported as `common.*` after a `sys.path` bootstrap to the repo root (see
 `vggt_mu/benchmark_localization.py`); keep it to numpy and the standard library. Read `docs/repo_structure.md` for a file-by-file map.
@@ -89,7 +89,7 @@ tests) and `vggt_mu_finetune/head_lora/` (`python -m pytest -q vggt_mu_finetune/
 training loop itself is untested); the rest of `vggt_mu/` has no automated tests: say so when you change it rather than
 claiming it is verified.
 
-`tools/day_to_night/` tests inject the image editor and Hub client (HTTP/Pillow/pytest dependencies; no weights or
+`tools/day_to_night/` tests inject the image editor (Pillow/pytest dependencies; no weights or
 CUDA): `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q tools/day_to_night/tests common/tests`.
 
 ## Code conventions
@@ -120,8 +120,8 @@ CUDA): `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q tools/day_to_night/
 - `docs/README.md` – index of the docs below
 - `docs/repo_structure.md` – directory and file map
 - `docs/development.md` – environment, tests, style, known gaps
-- `tools/day_to_night/README.md` – Jetson cleanup, setup, boot login and image-editing APIs; tests in `tools/day_to_night/tests/`
-- `docs/day_to_night_deployment.md` – Jetson hardware, model settings and deployment verification
+- `tools/day_to_night/README.md` – local GPU setup, MegaDepth batch/non-batch runner, resume and progress file; tests in `tools/day_to_night/tests/`
+- `docs/day_to_night_deployment.md` – local A100 environment, model settings and verification
 - `docs/localization_benchmark_dataset.md` – localization benchmark pairs, their source sessions, sessions to hold
   out of training
 - `docs/salad_progress.md` – SALAD status, verification log, next steps

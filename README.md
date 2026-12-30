@@ -40,5 +40,6 @@ To fine-tune its pose heads with LoRA on them: [vggt_mu_finetune/head_lora/READM
 
 # Day-to-night dataset images
 
-Jetson Orin deployment of distilled FLUX 3 Klein with raw image/prompt editing and a fixed day-to-night preset:
+Local CUDA execution of distilled FLUX 3 Klein with a fixed day-to-night preset, batched or non-batch prompt
+expansion, and resumable MegaDepth processing with a `progress.json` status file:
 [tools/day_to_night/README.md](tools/day_to_night/README.md).

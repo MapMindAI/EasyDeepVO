@@ -11,15 +11,18 @@ EasyDeepVO/
 ├── artifacts/Dockerfile       Host image: VGGT-μ env + rknn-toolkit2 env (CI: .github/workflows/docker.yml)
 ├── artifacts/salad_requirements.txt  Extra pip dependencies of salad/ (training, tests)
 ├── artifacts/vggt_mu_finetune_requirements.txt  Extra pip dependencies of vggt_mu_finetune/
-├── tools/day_to_night/         Jetson Orin FLUX 3 Klein distilled BF16 image editing
-│   ├── README.md              Cleanup, setup, automatic login, service and API usage
-│   ├── cleanup_jetson.sh, setup_jetson.sh, install_service.sh  Reproducible board administration
-│   ├── environment.sh, run_server.sh  CUDA library paths and service entry point
+├── tools/day_to_night/         Local CUDA FLUX 3 Klein day-to-night MegaDepth processing
+│   ├── README.md              Environment locations, setup, batch/non-batch run, progress and resume
+│   ├── setup.sh               Python 3.12 venv, pinned dependencies and verified weight download
+│   ├── environment.sh         Virtualenv path and model weight directories (env-overridable)
+│   ├── run_day_to_night.sh    Wrapper invoking process_megadepth.py with the saved interpreter
+│   ├── auto_resume_day_to_night.sh  Detached supervisor that auto-resumes crashes and avoids duplicates
+│   ├── check_progress.py      Human-readable progress.json report with live process check
 │   ├── requirements.txt, download_models.py  Pinned dependencies and SHA-256-checked BF16 weights
-│   ├── server.py, runtime.py  API; model loading, prompt expansion and editing
+│   ├── runtime.py             Model loading, single/batched prompt expansion and editing
+│   ├── process_megadepth.py   Resumable runner, caption cache, atomic progress.json and --status
 │   ├── day_to_night_prompt.txt  Fixed dark-night, geometry-preserving editing instruction
-│   ├── client.py              File/directory client with provenance sidecars
-│   └── tests/                API validation, concurrency, provenance and checked/private downloads
+│   └── tests/                Download checks and offline fake-editor resume/progress tests
 │
 ├── vggt_mu/                   Metric VO with VGGT-μ in onnxruntime (needs the vggtmu package for its solver)
 │   ├── README.md
