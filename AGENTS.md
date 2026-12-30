@@ -40,8 +40,9 @@ the conflict when they do.
 
 ## What this repo is
 
-EasyDeepVO is metric visual odometry with VGGT-μ exported to ONNX and run in onnxruntime. Its only training code is
-the SALAD retrieval head on the frozen encoder (`salad/`); the pose solver comes from the
+EasyDeepVO is metric visual odometry with VGGT-μ exported to ONNX and run in onnxruntime. Its training code is
+the SALAD retrieval head on the frozen encoder (`salad/`) and LoRA fine-tuning of the pose heads
+(`vggt_mu_finetune/head_lora/`); the pose solver comes from the
 [vggt-mu](https://github.com/davnords/vggt-mu) package on `PYTHONPATH`.
 The earlier DepthAnything3 (DA3) code (`da3_slam/`, `da3_mvs/`, `da3_vo/`, `benchmark/`, `rdk/`) is archived in
 release [da3-v1.0](https://github.com/MapMindAI/EasyDeepVO/releases/tag/da3-v1.0); don't re-add it here.
@@ -52,6 +53,7 @@ release [da3-v1.0](https://github.com/MapMindAI/EasyDeepVO/releases/tag/da3-v1.0
 | `salad/` | SALAD place recognition head on the frozen VGGT-μ encoder: GSV-Cities training, retrieval evaluation, feature cache | `python -m salad.train ...` |
 | `vggt_rk3588/` | VGGT-μ on the RK3588 NPU: static ONNX, RKNN conversion (per-frame encoder, rest), on-board benchmarks (in progress) | `python vggt_rk3588/benchmark_npu.py ...` (on the board) |
 | `vggt_mu_finetune/dataset_create/` | COLMAP scenes -> metadata-only training dataset for vggt-mu's loader: incremental converter, validator | `python vggt_mu_finetune/dataset_create/convert_colmap_to_vggtmu.py ...` |
+| `vggt_mu_finetune/head_lora/` | LoRA fine-tuning of VGGT-μ's camera and relative pose heads on those datasets, encoder and trunk frozen; rank / learning rate sweep | `bash vggt_mu_finetune/head_lora/sweep.sh` |
 | `artifacts/` | `Dockerfile`: host image with the VGGT-μ env and an rknn-toolkit2 env (CI: `docker.yml`) | `docker build -f artifacts/Dockerfile .` |
 | `common/` | Shared helpers: `geometry.py` (pose alignment, map-frame covariances), `logging_utils.py` | imported |
 | `tools/day_to_night/` | Local CUDA FLUX 3 Klein BF16 day-to-night preset, batched/non-batch prompt expansion, resumable MegaDepth runner | `bash tools/day_to_night/run_day_to_night.sh` |
@@ -83,7 +85,9 @@ PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q common/tests
 plugins). `salad/` has its own suite (`python -m pytest -q salad/tests`, needs vggt-mu and
 `artifacts/salad_requirements.txt`), and so does `vggt_mu_finetune/dataset_create/` (`python -m pytest -q
 vggt_mu_finetune/dataset_create/tests`, needs `artifacts/vggt_mu_finetune_requirements.txt`, and vggt-mu for the loader
-tests); the rest of `vggt_mu/` has no automated tests: say so when you change it rather than claiming it is verified.
+tests) and `vggt_mu_finetune/head_lora/` (`python -m pytest -q vggt_mu_finetune/head_lora/tests`, needs both; the
+training loop itself is untested); the rest of `vggt_mu/` has no automated tests: say so when you change it rather than
+claiming it is verified.
 
 `tools/day_to_night/` tests inject the image editor (Pillow/pytest dependencies; no weights or
 CUDA): `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q tools/day_to_night/tests common/tests`.
@@ -110,6 +114,8 @@ CUDA): `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q tools/day_to_night/
 - `salad/README.md` – SALAD head: training, evaluation, feature cache, SALAD map frame selection
 - `vggt_mu_finetune/dataset_create/README.md` – COLMAP to VGGT-μ training dataset: usage, metadata, distortion
   handling, loader behaviour
+- `vggt_mu_finetune/head_lora/README.md` – LoRA fine-tuning of the pose heads: sweep, settings and their sources, metric
+  scale
 - `docs/salad_dataset_format.md` – SALAD training places manifest format (`places.json`) and its dataloader
 - `docs/README.md` – index of the docs below
 - `docs/repo_structure.md` – directory and file map

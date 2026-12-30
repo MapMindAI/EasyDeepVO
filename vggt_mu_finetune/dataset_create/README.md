@@ -12,7 +12,7 @@ python vggt_mu_finetune/dataset_create/convert_colmap_to_vggtmu.py \
 python vggt_mu_finetune/dataset_create/validate_vggtmu_dataset.py --dataset /data/vggtmu_training_data
 ```
 
-Train with `--data.root /data/vggtmu_training_data` in vggt-mu's `train.py`.
+Train with `--data.root /data/vggtmu_training_data` in vggt-mu's `train.py` or [head_lora](../head_lora/README.md).
 
 ## Converting
 

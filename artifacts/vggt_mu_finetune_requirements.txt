@@ -1,4 +1,5 @@
-# The COLMAP converter of vggt_mu_finetune/dataset_create/, on top of ../requirement.txt. torchvision: vggt-mu's loader, in the tests.
+# vggt_mu_finetune/, on top of ../requirement.txt. pycolmap: the COLMAP converter; torchvision: vggt-mu's loader; tyro: the training CLI.
 pillow
 pycolmap>=4.0
 torchvision
+tyro

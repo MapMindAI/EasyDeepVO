@@ -52,6 +52,12 @@ skipped without vggt-mu; not in CI):
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q vggt_mu_finetune/dataset_create/tests
 ```
 
+And `vggt_mu_finetune/head_lora/` (same requirements, needs vggt-mu, CPU; not in CI):
+
+```bash
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q vggt_mu_finetune/head_lora/tests
+```
+
 The rest of `vggt_mu/` has no automated tests: check it by running the scripts.
 
 The day-to-night tests inject a fake editor and run without model weights or CUDA; install the Pillow/test
