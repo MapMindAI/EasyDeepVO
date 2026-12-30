@@ -1,46 +1,35 @@
-# Day-to-night deployment
+# Day-to-night deployment (local GPU)
 
-Usage and reproduction: [tools/day_to_night/README.md](../tools/day_to_night/README.md).
+Usage and reproduction: [tools/day_to_night/README.md](../tools/day_to_night/README.md). The earlier Jetson Orin
+HTTP service and deployment scripts were removed in favor of direct in-process execution on a CUDA workstation.
 
-## Target
+## Target and saved paths
 
-Jetson AGX Orin with 64 GB unified memory, Ubuntu 22.04.5, Jetson Linux R36.5, CUDA 12.6,
-Python 3.10.12 and the Jetson PyTorch 2.9.1 SM 8.7 wheel. No NVMe is installed: image weights use eMMC and prompt
-upsampler weights use the SD card. A 256 GB or larger NVMe remains the preferred storage upgrade.
+- NVIDIA A100 80 GB PCIe (SM 8.0), driver 570.172.08, Ubuntu 24.04 container, running as root on NFS `/mnt/data`.
+- Python 3.12.4 venv at `/mnt/data/yeliu/Dev/envs/day_to_night` (`../envs/day_to_night` from the repo root).
+- `torch==2.9.1+cu128`, `torchvision==0.24.1+cu128`, `diffusers==0.43.0`, `transformers==5.8.1`. Python 3.12 satisfies
+  Diffusers 0.43.0 natively (no `--ignore-requires-python` override). `torchvision` must be installed separately on
+  x86: `Qwen3VLVideoProcessor` imports it, whereas JetPack used to supply it implicitly.
+- Pinned checkpoints stored under `/mnt/data/yeliu/Dev/day_to_night_local/models/` with `.verified_revision` markers:
+  - `flux-3-image-klein` at `3b767ff9b5261d71645e2ec49d87d298d955238d` (20.32 GB, SHA-256 verified per large shard).
+  - `flux-3-image-klein-pup` at `a57899549f8f6f64c6c4d88db30827d496ff76d0` (18.82 GB, SHA-256 verified).
+- Gated main checkpoint download requires `hf auth login` (token cached in `/root/.cache/huggingface/token`, mode 600)
+  and `HF_HUB_OFFLINE=0` for `setup.sh`; inference runs offline.
 
-## Verification log — 2026-12-28
+## Verification log — 2026-12-29/30
 
-- Stopped and removed the old `dots-tts.service`; deleted old projects, datasets and SD-card models.
-- Cleanup recovered about 18 GB on eMMC and 17 GB on SD before downloading the new weights. All obsolete Docker
-  images, containers, volumes and build caches are removed; the deployed board has about 17 GiB free on eMMC and
-  11 GiB free on SD.
-- Verified a CUDA BF16 matrix multiplication with PyTorch 2.9.1 and SM 8.7. Corrected CUDA library search order;
-  preferring newer user-site cuBLAS libraries caused `CUBLAS_STATUS_ALLOC_FAILED`.
-- The initial accelerated Hub downloader stalled. Standard HTTPS works; parallel aria2 transfers use SHA-256
-  verification and resume partial downloads.
-- The checks below ran before this folder was simplified (including removal of the embedding cache); the current
-  version is not yet redeployed.
-- Local API, downloader and shared-helper tests: 22 passed in an isolated environment and on the board's Python 3.10
-  environment.
-- Diffusers 0.43.0 requires Python 3.11 in its package metadata. Its unchanged official wheel was installed with a
-  targeted metadata override because Jetson's CUDA wheel index offers only Python 3.10. FLUX 3 and Qwen upsampler
-  imports, split pipeline component maps and BF16 CUDA matrix multiplication pass; upstream does not declare this
-  Python combination supported.
-- BF16 attention, FP32 convolution and component precision selection pass with cuDNN 9.3.
-- The actual text encoder produces finite BF16 embeddings of shape `(1, 160, 20480)` for the day-to-night prompt.
-- Both pinned checkpoint packages passed SHA-256 verification. The actual prompt upsampler produces a caption
-  from the test image and day-to-night instruction, with a 21.32 GiB GPU allocation peak.
-- After reboot, the service starts automatically and GDM reports `Service=gdm-autologin`, `Name=dm`, `State=active`.
-  Both models remain loaded with 36.5 GiB CUDA allocations. The board remains in its existing 30 W power mode.
-- Real HTTP requests pass for raw captions, raw short instructions and the day-to-night preset. Outputs are PNGs
-  at the expected 512×435 or 640×544 dimensions with the pinned model revision, prompt, caption, seed and dimensions
-  embedded. Both API routes were visually checked on a dataset image; this does not establish pose-label accuracy.
-- `/health` and `/docs` return HTTP 200 from the workstation over the LAN. The workstation client successfully
-  uploads a dataset image and writes a PNG plus its provenance sidecar; repeated preset requests reuse the caption
-  and embedding caches.
-
-The log above used the first, brighter preset prompt. On 2026-12-29 the current dark prompt was checked on four outdoor
-frames sent through `/v1/edit`: median grey level 6–9 of 255, against 12 in real night images of the same place and 41
-with the first prompt. Lamp positions are invented.
-
-The preset is prompt-based; no day-to-night weight training was performed.
+- `torch` BF16 CUDA matmul and `ModularPipeline` / `Qwen3_5ForConditionalGeneration` imports pass.
+- `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` tests in `tools/day_to_night/tests` and `common/tests` pass with injected fake
+  editors (batch and non-batch modes, progress JSON schema, resume after simulated crash reusing cached captions,
+  partial resume, `--status` CLI). `download_models.py` download/checksum tests pass unchanged.
+- Real model runs on MegaDepth (16 unseen images from scenes `0011`, `0015`, `0019`, `0022`, `maximum_edge=512`, seed 0):
+  - Non-batch per-image captions (`/v1/day-to-night` before server removal): mean 22.04 s/image, median 22.55 s/image
+    under mixed external GPU load (17–22 s/image on an exclusive GPU).
+  - Batched B=8 pre-expansion (own caption per image) + diffusion from caption: 12.5–13.0 s/image combined in the same
+    mixed-load run; caption word overlap vs non-batch averaged 0.82 Jaccard (mean length 189.1 words in both) and
+    resulting night images averaged ~60.7 dB PSNR (visually indistinguishable in side-by-side contact sheet).
+  - Prompt upsampling dominates per-image cost (~15 s of a ~17.5 s non-batch image on an exclusive GPU; diffusion and
+    text encoding are ~2.2 s at 512 edge).
+- Loading weights from NFS is slow on the first cold read (~45 MB/s NFS ceiling with mmap page faults); after page
+  cache warming, model load takes a few minutes. Stopping and restarting is avoided unless necessary.
+- The preset is prompt-based; pose-label accuracy of generated night images for VGGT-μ finetuning is not yet verified.

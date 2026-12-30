@@ -1,144 +1,99 @@
-# Day-to-night dataset images on Jetson Orin
+# Day-to-night MegaDepth images (local GPU, direct runtime)
 
-Serve `black-forest-labs/flux-3-image-klein` through two image-editing APIs:
+Runs `black-forest-labs/flux-3-image-klein` directly in-process (no HTTP server) with a fixed dark night prompt
+([day_to_night_prompt.txt](day_to_night_prompt.txt)). Each image gets its own expanded caption from the 9B prompt
+upsampler (`flux-3-image-klein-pup`); prompt expansion can run one image at a time or in batches.
 
-| Endpoint | Multipart fields | Behaviour |
-| --- | --- | --- |
-| `POST /v1/edit` | `image`, `prompt`, optional `seed`, `maximum_edge`, `prompt_is_caption` | Arbitrary image edit; expands the prompt using the reference image |
-| `POST /v1/day-to-night` | `image`, optional `seed`, `maximum_edge` | Uses [day_to_night_prompt.txt](day_to_night_prompt.txt) and expands it for the image |
-| `GET /health` | — | Model revision, GPU occupancy and inference defaults; answers once the models are loaded |
-| `GET /docs` | — | Interactive API reference |
+The preset is prompt-based, not trained weights. Generative editing can move fine features or invent details, so
+inspect outputs before reusing poses and scale intrinsics `K` by `output_size / original_size`. Edit
+`day_to_night_prompt.txt` to change the preset (cached captions are keyed by prompt text, so editing the prompt
+re-expands captions instead of reusing stale ones).
 
-The day-to-night route is a prompt preset on the original checkpoint, not trained weights. Training a day-to-night
-LoRA requires training data and the separate base checkpoint. The preset asks for a severely underexposed greyscale
-night with a few glaring lamps, and for unchanged scene geometry; generative editing can still move features or alter
-text, so inspect outputs before reusing pose labels. Edit `day_to_night_prompt.txt` and restart the service to change
-the preset.
+## Environment and saved locations
 
-## Configuration
+Defaults live in [environment.sh](environment.sh) and can be overridden by environment variables:
 
-Distilled transformer and text encoder in BF16, VAE in FP32 as required by the official recipe, 16 inference steps,
-batch size 1, seed 0 by default. The input is EXIF-oriented, converted to RGB and reduced to at most 768 pixels on
-its longest edge without cropping or stretching. `maximum_edge` accepts 512–768; smaller images are not enlarged.
-Diffusers pads to its internal grid and crops back to the resized reference dimensions. Outputs are PNGs at the
-processed resolution; use the recorded dimensions to scale image intrinsics.
+| Item | Default location |
+| --- | --- |
+| Python virtualenv | `../envs/day_to_night` relative to repo root (`/mnt/data/yeliu/Dev/envs/day_to_night`), Python 3.12 |
+| Main FLUX weights | `/mnt/data/yeliu/Dev/day_to_night_local/models/flux-3-image-klein` |
+| Prompt upsampler weights | `/mnt/data/yeliu/Dev/day_to_night_local/models/flux-3-image-klein-pup` |
+| Input MegaDepth root | `/mnt/data/yeliu/Dev/data/MegaDepth` (`Undistorted_SfM/<scene>/images/`) |
+| Default output root | `/mnt/data/yeliu/Dev/data/MegaDepth_night_512` |
 
-Only one request uses the GPU at a time; another receives HTTP 429 with `Retry-After: 5`. Accepted inputs are JPEG,
-PNG and WebP, at most 16 MiB per request and 32 megapixels, with sides at least 64 pixels and aspect ratio at most 12:1.
-The server binds port 8000 on all interfaces and provides unauthenticated access for a trusted LAN.
+Configuration: BF16 transformer and text encoder, FP32 VAE, 16 steps, seed 0 by default. Inputs are EXIF-oriented and
+resized to `--maximum-edge` (default 512) without cropping; PNG outputs and JSON sidecars record exact dimensions.
+`torch==2.9.1` and `torchvision==0.24.1` are installed by `setup.sh` (torchvision is required by the Qwen3.5 video
+processor). `aria2c` is needed on `PATH` for weight downloads.
 
-Prompt expansion runs as a separate stage using the official BF16 9B upsampler, with greedy decoding and a
-512-token limit. Both models stay loaded; scratch allocations are released between expansion and diffusion.
-The last eight expanded captions are cached by image pixels and instruction, so changing only the seed skips expansion.
-The raw route can accept an already expanded caption with `prompt_is_caption=true`.
+## Setup on a machine
 
-Weights and the Diffusers implementation are pinned in [download_models.py](download_models.py) and
-[requirements.txt](requirements.txt). Large downloads use parallel HTTPS through aria2 and check the Hub's SHA-256
-digest. The download input goes through stdin so signed URLs and credentials stay out of process arguments and logs.
-The server checks each package's verified revision marker before loading the model.
-
-## Reproduce on the board
-
-The target board, `JETSON_HOST` below with user `dm`, runs Ubuntu 22.04, Jetson Linux R36.5, CUDA 12.6 and Python 3.10
-on an Orin (SM 8.7) with 64 GB unified memory. Keep the installed JetPack drivers, CUDA libraries and CUDA-enabled
-PyTorch. The setup reuses the user-site PyTorch installation through a system-site-packages virtual environment; a
-missing runtime is installed from the recorded Jetson wheel URL. This is an application cleanup, not an OS reflash or
-secure disk erasure.
-
-Diffusers 0.43.0 declares Python 3.11 or later, but the Jetson CUDA wheel index only offers Python 3.10 builds.
-Setup installs the unchanged, SHA-256-pinned Diffusers wheel with a targeted `--ignore-requires-python --no-deps`
-override, then resolves its dependencies normally. This Python combination is outside Diffusers' declared support;
-see the deployment log for the actual import and GPU checks rather than assuming upstream compatibility.
-
-Use an NVMe SSD of at least 256 GB when available. This board currently has a 57 GiB eMMC root filesystem and a 30 GiB
-SD filesystem; the deployment stores roughly 20.3 GB of image-model weights on eMMC and 18.8 GB of upsampler weights
-on SD. For NVMe, set `FLUX_MODEL_DIRECTORY` and `FLUX_UPSAMPLER_DIRECTORY` in [environment.sh](environment.sh) before
-setup.
-
-From this repository on the workstation:
+Prerequisites: `python3.12` with `venv`, `aria2c` (`apt-get install -y aria2`). For the first download of the gated
+main checkpoint, accept its Hugging Face license and run `hf auth login` (or export `HF_TOKEN`). Then:
 
 ```bash
-export JETSON_HOST=...  # address of the board
-ssh "dm@$JETSON_HOST" 'mkdir -p /home/dm/day_to_night'
-tar --exclude=__pycache__ --exclude=.pytest_cache -cf - \
-  tools/day_to_night common docs/day_to_night_deployment.md \
-  | ssh "dm@$JETSON_HOST" 'tar -xf - -C /home/dm/day_to_night'
-ssh -t "dm@$JETSON_HOST"
+bash tools/day_to_night/setup.sh
 ```
 
-On the board, cleanup must precede setup:
+`setup.sh` creates the venv if missing, installs pinned packages from `requirements.txt`, checks CUDA BF16, and
+downloads any checkpoint whose `.verified_revision` marker does not match (already-verified weights are skipped).
+All inference afterwards is offline (`HF_HUB_OFFLINE=1`).
+
+## Run and continue MegaDepth
 
 ```bash
-cd /home/dm/day_to_night
-sudo bash tools/day_to_night/cleanup_jetson.sh --execute
-sudo apt-get install --no-install-recommends -y python3-venv aria2
-python3 -c 'from huggingface_hub import login; login()'
-bash tools/day_to_night/setup_jetson.sh
-sudo bash tools/day_to_night/install_service.sh
-sudo systemctl start day-to-night.service
-curl --fail http://127.0.0.1:8000/health
+# Batch mode (default): batched prompt expansion in groups of --batch-size, per-image captions kept.
+bash tools/day_to_night/run_day_to_night.sh
+
+# Non-batch mode: one prompt expansion per image (uses the same prompt and diffusion path).
+bash tools/day_to_night/run_day_to_night.sh --batch-size 1
+
+# Explicit flags / output location:
+bash tools/day_to_night/run_day_to_night.sh --batch-size 8 --maximum-edge 512 --output /path/to/night
+
+# Direct invocation with the saved interpreter (equivalent):
+/mnt/data/yeliu/Dev/envs/day_to_night/bin/python tools/day_to_night/process_megadepth.py --batch-size 8
 ```
 
-The cleanup deletes `/home/dm/Development`, `gsplat_server_jobs`, ModelScope caches, standard user media/document
-folders, most user caches, old SD-card contents and all Docker containers, images and volumes. It stops and removes
-`dots-tts.service`. It preserves SSH keys, shell and desktop settings, installed Python/CUDA runtimes, Hugging Face
-credentials and `/home/dm/day_to_night` plus `/mnt/sdcard/day_to_night`. `--execute` is mandatory.
+Useful flags: `--scene 0011` (repeatable) restricts scenes, `--limit N` caps selected images for smoke tests. A
+non-blocking lock `<output>/.day_to_night.lock` prevents two processes from writing to the same output folder.
 
-Log in interactively to Hugging Face instead of putting tokens in shell commands or source files. The token's
-account must already have access to the gated model. Setup does not accept license terms on the user's behalf.
-The token is needed for downloads; inference uses local files only.
+## Progress and resume
 
-The service starts at boot independently of desktop login. The installer enables GDM automatic login for `dm`;
-that setting takes effect on the next boot. It leaves the active desktop session
-running. The service uses one worker and processes prompt expansion and diffusion sequentially.
-Wait for `Application startup complete` in the journal before calling the API; the initial weight load takes time.
+Re-running the same command resumes automatically. Two on-disk records survive a kill at any point:
 
-## Use
+- Finished images: `<output>/<scene>/<image>.night.png` plus `<image>.night.json`. An image is only skipped once both
+  exist (files are written to a temporary name and atomically renamed). At startup existing completed images are
+  counted as done and skipped.
+- Expanded captions: `<output>/.captions/<scene>/<image>.json`. A batch's captions are saved **before** diffusion
+  starts, so if the job is killed mid-batch, resume reuses the cached captions and never re-runs prompt expansion for
+  images that already have them. Partial batches on resume simply expand the remaining uncached images.
+
+`SIGTERM`/`SIGINT` (`kill <pid>`) finish the current image, write `status: "stopped"` to `progress.json` and exit 0.
+Even `SIGKILL` is safe; only the image currently mid-diffusion is redone.
+
+### Checking progress from the progress file
+
+`<output>/progress.json` is rewritten atomically after every image (never partially written for readers). Read it
+directly (`cat <output>/progress.json`), with the `--status` flag (pure JSON to stdout, no GPU/model load):
 
 ```bash
-curl --fail "http://$JETSON_HOST:8000/v1/day-to-night" \
-  -F image=@day.jpg -F seed=42 -F maximum_edge=768 -o night.png
-
-curl --fail "http://$JETSON_HOST:8000/v1/edit" \
-  -F image=@day.jpg -F 'prompt=Change the scene to a clear moonlit night.' \
-  -F seed=42 -o edited.png
-
-python tools/day_to_night/client.py --url "http://$JETSON_HOST:8000" \
-  --input /path/to/day-images --output /path/to/night-images
-python tools/day_to_night/client.py --url "http://$JETSON_HOST:8000" \
-  --input day.jpg --output /path/to/edits \
-  --prompt 'Change the scene to a clear moonlit night.' --maximum-edge 512
+bash tools/day_to_night/run_day_to_night.sh --status
+cat /mnt/data/yeliu/Dev/data/MegaDepth_night_512/progress.json
 ```
 
-If an HTTP proxy is configured, include the board's address in `NO_PROXY` for LAN requests.
+Fields: `status` (`running`, `stopped`, `completed`), `updated_at`, `mode` (`batch` or `non-batch`), `batch_size`,
+`maximum_edge`, `total_images`, `completed_images`, `remaining_images`, `percent_complete`,
+`completed_this_run`, `failed_images_this_run`, `current_scene`, `last_completed_image`,
+`mean_seconds_per_image_this_run` (wall time including batch prompt expansion), `eta_seconds`, `eta_days`, and
+`recent_errors`. Failed images are left without
+complete output files so the next resume retries them.
 
-The client processes a directory sequentially and stops before the first request if any output exists. `day.jpg`
-becomes `day.jpg.night.png` with `day.jpg.night.json` alongside it. PNG metadata under `day_to_night` records the
-model revision, instruction, expanded caption, seed, steps, precision, dimensions and inference duration; the JSON
-adds the source path. The server retains neither uploaded images nor generated results. GPU results may vary slightly
-across runtime versions even with the same seed.
+## Tests
 
-## Operations and validation
+Tests use an injected fake editor and run without weights or CUDA:
 
 ```bash
-sudo systemctl status day-to-night.service
-sudo journalctl -u day-to-night.service -f
-sudo systemctl restart day-to-night.service
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 /mnt/data/yeliu/Dev/envs/day_to_night/bin/python -m pytest -q \
+  tools/day_to_night/tests common/tests
 ```
-
-If startup hits its retry limit, fix the loading error, run `sudo systemctl reset-failed day-to-night.service`, then
-restart it. CUDA must resolve JetPack's `/usr/local/cuda-12.6/lib64` before newer pip CUDA libraries;
-[environment.sh](environment.sh) includes the existing cuDSS path without preferring incompatible pip cuBLAS.
-
-API tests use an injected editor and do not download or load the model:
-
-```bash
-PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/bin/python -m pytest -q tools/day_to_night/tests common/tests
-```
-
-See [deployment status](../../docs/day_to_night_deployment.md) for checks performed on the board. The API tests
-cover validation, provenance, concurrency and error recovery; actual model inference requires the GPU smoke test.
-
-Official references: [model card](https://huggingface.co/black-forest-labs/flux-3-image-klein),
-[prompt upsampler](https://huggingface.co/black-forest-labs/flux-3-image-klein-pup),
-[Diffusers FLUX 3 source](https://github.com/huggingface/diffusers/tree/main/src/diffusers/modular_pipelines/flux3).
