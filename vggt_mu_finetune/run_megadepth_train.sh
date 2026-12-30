@@ -13,7 +13,7 @@ VAL_SCENES="${VAL_SCENES:-10}"
 GPUS="${GPUS:-1}"
 RANK="${RANK:-8}"
 LR="${LR:-3e-4}"
-RUN_NAME="${RUN_NAME:-megadepth_rank${RANK}}"
+RUN_NAME="${RUN_NAME:-megadepth_rank${RANK}_lr${LR}}"
 OUT_DIR="${OUT_DIR:-output/vggt_mu_head_lora}"
 
 export PYTHONPATH="$VGGTMU_SRC${PYTHONPATH:+:$PYTHONPATH}"
@@ -23,7 +23,7 @@ import os
 from pathlib import Path
 from vggtmu.train.data import EXCLUDED
 
-src = Path(os.environ["MEGADEPTH_ROOT"])
+src = Path(os.environ["MEGADEPTH_ROOT"]).resolve()
 stems = sorted(p.stem for p in (src / "prep_scene_info").glob("*.npy") if p.stem not in EXCLUDED)
 if len(stems) <= int(os.environ["VAL_SCENES"]):
     raise SystemExit("Not enough MegaDepth scenes for the requested validation split")
@@ -34,6 +34,9 @@ for name, selected in (("train", [s for s in stems if s not in val_stems]), ("va
     link = root / "Undistorted_SfM"
     if not link.exists():
         link.symlink_to(src / "Undistorted_SfM", target_is_directory=True)
+    for old in (root / "prep_scene_info").glob("*.npy"):  # of an earlier VAL_SCENES: it may be in the other split now
+        if old.is_symlink() and old.stem not in selected:
+            old.unlink()
     for stem in selected:
         dst = root / "prep_scene_info" / f"{stem}.npy"
         if not dst.exists():

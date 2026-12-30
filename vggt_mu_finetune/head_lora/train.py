@@ -113,7 +113,9 @@ def main(cfg: Config) -> None:
     step, best_auc, reference_log_scale = 0, -1.0, None
     config = json.loads(json.dumps(asdict(cfg)))
     if (run / "last.pt").exists():
-        if json.loads((run / "config.json").read_text()) != config:
+        saved = json.loads((run / "config.json").read_text())
+        saved["data"]["num_workers"] = cfg.data.num_workers  # may change: it does not affect the training
+        if saved != config:
             raise ValueError(f"{run} was started with other settings (config.json); use another --name or --out-dir")
         state = torch.load(run / "last.pt", map_location="cpu")
         load_adapter_state(model, state["model"])

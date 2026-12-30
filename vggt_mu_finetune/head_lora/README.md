@@ -29,7 +29,7 @@ RANKS="4 16 32" LEARNING_RATES="<promising>" bash vggt_mu_finetune/head_lora/swe
 
 - `GPUS` (default all) and `OUT_DIR` (default `output/vggt_mu_head_lora`) are environment variables too. Arguments go
   to `train.py`, e.g. `--num-steps 5000`; `python vggt_mu_finetune/head_lora/train.py --help` lists them.
-- An interrupted run resumes from its `last.pt`: rerun the same command.
+- An interrupted run resumes from its `last.pt`: rerun the same command. Only `--data.num-workers` may differ.
 - The logged s/step includes the wait for data. If the GPUs sit idle, raise `--data.num-workers` (8 per GPU): each step
   decodes 96 full-size images per GPU.
 - Keep the sessions of the [localization benchmark](../../docs/localization_benchmark_dataset.md#keep-it-out-of-training)

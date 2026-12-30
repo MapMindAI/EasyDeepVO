@@ -72,10 +72,11 @@ extra arguments go to `train.py`, and `RANK`, `LR`, `GPUS`, `RUN_NAME`, `OUT_DIR
 
 ```bash
 bash vggt_mu_finetune/run_megadepth_train.sh
-# e.g. short run: bash vggt_mu_finetune/run_megadepth_train.sh --num-steps 2000
+# Smoke test first, under its own name: a run only resumes with the settings it was started with.
+RUN_NAME=smoke bash vggt_mu_finetune/run_megadepth_train.sh --num-steps 200 --validate-every 100
 ```
 
-Manual equivalent for a single-GPU LoRA run (rank 8, lr 3e-4; outputs under `output/vggt_mu_head_lora/megadepth_rank8/`):
+Manual equivalent for a single-GPU LoRA run (rank 8, lr 3e-4; outputs under `output/vggt_mu_head_lora/megadepth_rank8_lr3e-4/`):
 
 ```bash
 export PYTHONPATH=/mnt/data/yeliu/Dev/vggt-mu/src
@@ -84,7 +85,7 @@ export VALIDATION_ROOT=/mnt/data/yeliu/Dev/EasyDeepVO/output/megadepth_splits/va
 
 /opt/miniconda3/envs/gsplat/bin/torchrun --standalone --nproc-per-node 1 \
     vggt_mu_finetune/head_lora/train.py \
-    --name megadepth_rank8 \
+    --name megadepth_rank8_lr3e-4 \
     --rank 8 --lr 3e-4 \
     --data.root "$DATA_ROOT" \
     --validation-root "$VALIDATION_ROOT" \
