@@ -67,7 +67,15 @@ PY
 
 ## Train command
 
-Single-GPU LoRA run (rank 8, lr 3e-4; outputs under `output/vggt_mu_head_lora/megadepth_rank8/`):
+Ready-to-run script (creates the splits above under `output/megadepth_splits/` if missing, then launches training;
+extra arguments go to `train.py`, and `RANK`, `LR`, `GPUS`, `RUN_NAME`, `OUT_DIR` are overridable env vars):
+
+```bash
+bash vggt_mu_finetune/run_megadepth_train.sh
+# e.g. short run: bash vggt_mu_finetune/run_megadepth_train.sh --num-steps 2000
+```
+
+Manual equivalent for a single-GPU LoRA run (rank 8, lr 3e-4; outputs under `output/vggt_mu_head_lora/megadepth_rank8/`):
 
 ```bash
 export PYTHONPATH=/mnt/data/yeliu/Dev/vggt-mu/src
