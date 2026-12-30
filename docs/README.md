@@ -4,8 +4,8 @@
 | --- | --- |
 | [repo_structure.md](repo_structure.md) | You need to find where something lives |
 | [development.md](development.md) | You are setting up an environment, running tests, or contributing |
-| [tools/day_to_night/README.md](../tools/day_to_night/README.md) | You are deploying or calling FLUX 3 day-to-night image editing on Jetson Orin |
-| [day_to_night_deployment.md](day_to_night_deployment.md) | You need the Jetson configuration and deployment verification status |
+| [tools/day_to_night/README.md](../tools/day_to_night/README.md) | You are setting up or running local GPU day-to-night MegaDepth processing |
+| [day_to_night_deployment.md](day_to_night_deployment.md) | You need the local GPU configuration and verification status |
 | [vggt_mu/README.md](../vggt_mu/README.md) | You are running, benchmarking or exporting VGGT-μ |
 | [salad/README.md](../salad/README.md) | You are training or evaluating the SALAD place recognition head |
 | [vggt_mu_finetune/dataset_create/README.md](../vggt_mu_finetune/dataset_create/README.md) | You are turning COLMAP scenes into a VGGT-μ training dataset |
