@@ -6,7 +6,34 @@ import pytest
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from tools.day_to_night import process_megadepth as pm
+from tools.day_to_night import check_progress, process_megadepth as pm
+
+
+def test_render_progress_liveness_and_counts():
+    progress = {
+        'status': 'running',
+        'updated_at': '2026-12-30T00:00:00+00:00',
+        'mode': 'batch',
+        'batch_size': 8,
+        'maximum_edge': 512,
+        'seed': 0,
+        'completed_images': 100,
+        'total_images': 200,
+        'remaining_images': 100,
+        'percent_complete': 50.0,
+        'completed_this_run': 10,
+        'failed_images_this_run': 1,
+        'mean_seconds_per_image_this_run': 6.2,
+        'eta_days': 0.01,
+        'current_scene': '0001',
+        'last_completed_image': '0001/a.jpg',
+        'recent_errors': [],
+    }
+    text = check_progress.render_progress(progress, 5.0, [123], '/tmp/night')
+    assert 'Process: RUNNING (worker PID 123)' in text
+    assert 'Completed: 100 / 200 (50.0000%)' in text
+    text_dead = check_progress.render_progress(progress, 500.0, [], '/tmp/night')
+    assert 'Process: NOT RUNNING' in text_dead and 'file status=running' in text_dead
 
 
 class FakeEditor:

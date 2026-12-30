@@ -16,6 +16,8 @@ EasyDeepVO/
 │   ├── setup.sh               Python 3.12 venv, pinned dependencies and verified weight download
 │   ├── environment.sh         Virtualenv path and model weight directories (env-overridable)
 │   ├── run_day_to_night.sh    Wrapper invoking process_megadepth.py with the saved interpreter
+│   ├── auto_resume_day_to_night.sh  Detached supervisor that auto-resumes crashes and avoids duplicates
+│   ├── check_progress.py      Human-readable progress.json report with live process check
 │   ├── requirements.txt, download_models.py  Pinned dependencies and SHA-256-checked BF16 weights
 │   ├── runtime.py             Model loading, single/batched prompt expansion and editing
 │   ├── process_megadepth.py   Resumable runner, caption cache, atomic progress.json and --status

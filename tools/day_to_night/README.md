@@ -58,6 +58,38 @@ bash tools/day_to_night/run_day_to_night.sh --batch-size 8 --maximum-edge 512 --
 Useful flags: `--scene 0011` (repeatable) restricts scenes, `--limit N` caps selected images for smoke tests. A
 non-blocking lock `<output>/.day_to_night.lock` prevents two processes from writing to the same output folder.
 
+### Auto-resume launcher and progress script
+
+`auto_resume_day_to_night.sh` is a one-command launcher you can run and walk away from:
+
+- Starts a **detached supervisor** (survives closing the terminal/session) running `run_day_to_night.sh`.
+- If the runner exits cleanly (finished, or stopped with SIGTERM), the supervisor exits without restarting.
+- If the runner **crashes with an error** (non-zero exit), the supervisor waits 30 s and restarts it; startup resumes
+  from `progress.json` and cached captions automatically.
+- Refuses to start a second supervisor or a duplicate worker on the same output directory.
+
+`check_progress.py` prints a human-readable report from `progress.json` and cross-checks live worker processes so a
+crashed job is never shown as `RUNNING` just because the file's last status said `running`:
+
+```bash
+# Start (or continue) MegaDepth batch 8 processing in background with auto-resume
+bash tools/day_to_night/auto_resume_day_to_night.sh
+
+# Same with batch mode or options (args forwarded to process_megadepth.py)
+bash tools/day_to_night/auto_resume_day_to_night.sh --batch-size 1
+
+# Check current progress (human-readable summary + live PID state, pure stdlib Python)
+python3 tools/day_to_night/check_progress.py
+# or directly: tools/day_to_night/check_progress.py
+
+# Gracefully stop the auto-resume supervisor and worker (won't auto-restart)
+kill "$(cat /mnt/data/yeliu/Dev/data/MegaDepth_night_512/auto_resume.pid)"
+```
+
+The supervisor log goes to `<output>/day_to_night.log` (`auto_resume.pid` is also written in `<output>`). Note: if you
+stop a previously started plain `run_day_to_night.sh` job with its own child PID and then start via
+`auto_resume_day_to_night.sh`, the new supervisor adopts resume from existing outputs (there is no process adoption).
+
 ## Progress and resume
 
 Re-running the same command resumes automatically. Two on-disk records survive a kill at any point:
