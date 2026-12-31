@@ -12,6 +12,8 @@ several ways to run these m steps:
   is all the map frames frozen.
 - restart: the map frames' final states, then a whole schedule of m steps from loop time 0 to 1.
 - extra: the map frames' final states, then the last step m times.
+- final: the query alone runs a whole schedule of m steps, attending at each to the keys and values the map frames had
+  at their last step: one step's keys and values to store instead of S.
 References: fresh, all R + 1 frames from their encoder tokens with a schedule of m steps (m = S is the normal model).
 
 Each runs with these sources of map features:
@@ -59,6 +61,7 @@ logger = get_logger(__name__)
 
 FIELDS = ("pair", "query_frame", "covered", "source", "mode", "steps", "map_frames", "confidence", "t_m", "r_deg")
 FIELDS += ("online_ms",)
+SOURCES = ("global", "global+gauge", "local", "group")
 MLP_CHUNK_TOKENS = 2**14
 
 
@@ -121,6 +124,15 @@ class LoopedTrunk:
             frame, x = self.step(x, t)
         return self.heads(frame, x)
 
+    def run_query(
+        self, query: torch.Tensor, times: list[torch.Tensor], keys_values: list
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """The last step's states of the query alone, attending at each step to frozen map keys and values too."""
+        for t, step_keys_values in zip(times, keys_values):
+            frame = self.model.frame_block(query, t, self.rope)
+            query = self.model.global_block.query(frame, t, step_keys_values)
+        return frame, query
+
     def online(self, mode: str, m: int, features: MapFeatures, query: torch.Tensor) -> dict[str, torch.Tensor]:
         """The outputs for the map frames and the query, from its initial (1, P, C) state."""
         states, times = features.states, self.schedule(len(features.frames))
@@ -129,13 +141,14 @@ class LoopedTrunk:
         if mode == "extra":
             return self.run(torch.cat([states[-1], query]), times[-1:] * m)
         joined = len(times) - m
-        for i in range(joined):
-            if mode == "warm":
-                _, query = self.step(query, times[i])
-            elif mode == "cached":
-                query_frame = self.model.frame_block(query, times[i], self.rope)
-                query = self.model.global_block.query(query_frame, times[i], features.keys_values[i])
-        if m == 0:
+        if mode == "final":
+            query_frame, query = self.run_query(query, self.schedule(m), features.keys_values[-1:] * m)
+        elif mode == "cached":
+            query_frame, query = self.run_query(query, times[:joined], features.keys_values[:joined])
+        elif mode == "warm":
+            for t in times[:joined]:
+                _, query = self.step(query, t)
+        if mode == "final" or m == 0:
             return self.heads(torch.cat([features.frames[-1], query_frame]), torch.cat([states[-1], query]))
         return self.run(torch.cat([states[joined], query]), times[joined:])
 
@@ -185,8 +198,7 @@ def evaluate_map(
     kept = keyframes(map_frames.c2w, args.map_frames)
     names, map_c2w = map_frames.names[kept], map_frames.c2w[kept]
     map_paths = [map_frames.image_dir / name for name in names]
-    map_tokens = torch.stack([localizer.encode(path)[0] for path in map_paths])
-    map_K = localizer.input_intrinsics(map_paths, map_frames.K[kept])
+    whole_map_sources = [source for source in args.sources if source.startswith("global")]
 
     def synchronized_time() -> float:
         if device == "cuda":
@@ -196,15 +208,20 @@ def evaluate_map(
     def nearest_spaced(pose_c2w: np.ndarray) -> list[int]:
         return spaced(map_c2w, np.argsort(combined_distance(*pose_distances(map_c2w, pose_c2w))), args.count)
 
-    start = synchronized_time()
-    cond, _, _ = known_map_conditioning(map_c2w, map_K, image_hw)
-    embed = trunk.model.conditioner(cond.to(device))[0]
-    global_frames, global_states = trunk.trace(trunk.initial(map_tokens.to(device), embed), args.steps, "cpu")
-    seconds, unit_m = synchronized_time() - start, float(cond.scale[0])
-    logger.info("Map %s: %d frames in %.0f s, pose unit %.1f m", map_name, len(kept), seconds, unit_m)
+    if whole_map_sources:
+        map_tokens = torch.stack([localizer.encode(path)[0] for path in map_paths])
+        map_K = localizer.input_intrinsics(map_paths, map_frames.K[kept])
+        start = synchronized_time()
+        cond, _, _ = known_map_conditioning(map_c2w, map_K, image_hw)
+        embed = trunk.model.conditioner(cond.to(device))[0]
+        global_frames, global_states = trunk.trace(trunk.initial(map_tokens.to(device), embed), args.steps, "cpu")
+        seconds, unit_m = synchronized_time() - start, float(cond.scale[0])
+        logger.info("Map %s: %d frames in %.0f s, pose unit %.1f m", map_name, len(kept), seconds, unit_m)
 
+    schedule_lengths = sorted({*args.join_steps, args.steps})
     online_runs = [(mode, m) for mode in ("cold", "warm", "cached", "restart", "extra") for m in args.join_steps]
     online_runs += [("cached", 0), ("cold", args.steps)]
+    online_runs += [("final", m) for m in schedule_lengths]
     for pair_name, pair in map_pairs:
         query_dir = args.data_root / "queries" / pair["session"] / "images"
         for query in pair["queries"][:: args.query_step]:
@@ -218,10 +235,11 @@ def evaluate_map(
 
             def window_of(frames: list[int]) -> tuple[Window, torch.Tensor]:
                 """The window of these map frames and the query, and its states before the first step."""
-                window = Window(
-                    *known_map_conditioning(map_c2w[frames], np.concatenate([map_K[frames], query_K]), image_hw)
-                )
-                tokens = torch.cat([map_tokens[frames], query_tokens]).to(device)
+                paths = [map_paths[i] for i in frames]
+                K = np.concatenate([localizer.input_intrinsics(paths, map_frames.K[kept][frames]), query_K])
+                window = Window(*known_map_conditioning(map_c2w[frames], K, image_hw))
+                map_tokens = torch.stack([localizer.encode(path)[0] for path in paths])
+                tokens = torch.cat([map_tokens, query_tokens]).to(device)
                 return window, trunk.initial(tokens, trunk.model.conditioner(window.cond.to(device))[0])
 
             def record(source: str, mode: str, m: int, window: Window, frames: list[int], forward: Callable) -> None:
@@ -237,20 +255,23 @@ def evaluate_map(
             picked_window, picked_initial = window_of(picked)
             group_window, group_initial = window_of(group)
             query_initial = picked_initial[-1:]  # the same in every window: only its focal length is known
-            for m in sorted({*args.join_steps, args.steps}):
+            for m in schedule_lengths:
                 forward = lambda: trunk.run(picked_initial, trunk.schedule(m))  # noqa: E731
                 record("", "fresh", m, picked_window, picked, forward)
 
-            whole_map = Window(*known_map_conditioning(map_c2w, np.concatenate([map_K, query_K]), image_hw))
-            with_gauge = [0, *(i for i in picked if i != 0)]
-            sources = [
-                (source, whole_map.restricted(frames), frames, (global_frames[:, frames], global_states[:, frames]))
-                for source, frames in (("global", picked), ("global+gauge", with_gauge))
-            ]
-            sources += [
-                ("local", picked_window, picked, trunk.trace(picked_initial[:-1], args.steps, device)),
-                ("group", group_window, group, trunk.trace(group_initial[:-1], args.steps, device)),
-            ]
+            sources = []
+            if whole_map_sources:
+                whole_map = Window(*known_map_conditioning(map_c2w, np.concatenate([map_K, query_K]), image_hw))
+                for source in whole_map_sources:
+                    frames = picked if source == "global" else [0, *(i for i in picked if i != 0)]
+                    trace = global_frames[:, frames], global_states[:, frames]
+                    sources.append((source, whole_map.restricted(frames), frames, trace))
+            if "local" in args.sources:
+                trace = trunk.trace(picked_initial[:-1], args.steps, device)
+                sources.append(("local", picked_window, picked, trace))
+            if "group" in args.sources:
+                trace = trunk.trace(group_initial[:-1], args.steps, device)
+                sources.append(("group", group_window, group, trace))
             for source, window, frames, trace in sources:
                 features = trunk.features(*trace)
                 for mode, m in online_runs:
@@ -266,6 +287,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data-root", type=Path, default=Path("data/vggt_mu_map_selection"))
     parser.add_argument("--pairs", nargs="+", help="Pair names (default: all)")
+    parser.add_argument(
+        "--sources", nargs="+", choices=SOURCES, default=SOURCES, help="Sources of map features (fresh always runs)"
+    )
     parser.add_argument("--map-frames", type=int, default=500, help="Keyframes of the map in the offline run")
     parser.add_argument("--count", type=int, default=4, help="Map frames per query")
     parser.add_argument("--prior", default="1:15", help="Prior error, METRES:DEGREES")

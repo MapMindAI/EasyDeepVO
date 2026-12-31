@@ -101,7 +101,8 @@ python vggt_mu/benchmark_map_features.py  # data/vggt_mu_map_selection -> output
 
 Runs the map through the trunk once offline, then localizes each query with the stored states of `--count` map frames
 (default 4) and m more loop steps (`--join-steps`). The module docstring has the ways to join the query and the sources
-of map features: the whole map (`--map-frames` keyframes, default 500) or groups of `--count` frames. Writes
+of map features: the whole map (`--map-frames` keyframes, default 500) or groups of `--count` frames. `--sources`
+picks a subset; without the `global` ones the whole-map run is skipped, which makes it practical on a CPU. Writes
 `results.csv` and `summary.md`. The stored states of 500 frames take about 4.5 GiB of host memory. Results: [wiki](https://github.com/MapMindAI/EasyDeepVO/wiki/Benchmark---VGGT-mu-Precomputed-Map-Features).
 
 ## Export
